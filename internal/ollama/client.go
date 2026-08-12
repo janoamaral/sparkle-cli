@@ -284,3 +284,51 @@ func normalizeEmbedResponse(response embedResponse, expected int) ([][]float32, 
 	}
 	return nil, fmt.Errorf("ollama embeddings response did not contain vectors")
 }
+
+func (c *Client) ListModels(ctx context.Context) ([]Model, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/api/tags", nil)
+	if err != nil {
+		return nil, fmt.Errorf("create ollama tags request: %w", err)
+	}
+
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("request ollama tags: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode != http.StatusOK {
+		payload, readErr := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		if readErr != nil {
+			return nil, fmt.Errorf("ollama tags status %d", resp.StatusCode)
+		}
+		message := strings.TrimSpace(string(payload))
+		if message == "" {
+			message = http.StatusText(resp.StatusCode)
+		}
+		return nil, fmt.Errorf("ollama tags status %d: %s", resp.StatusCode, message)
+	}
+
+	var decoded tagsResponse
+	if err := json.NewDecoder(resp.Body).Decode(&decoded); err != nil {
+		return nil, fmt.Errorf("decode ollama tags response: %w", err)
+	}
+
+	models := make([]Model, 0, len(decoded.Models))
+	for _, entry := range decoded.Models {
+		name := strings.TrimSpace(entry.Name)
+		if name == "" {
+			continue
+		}
+		models = append(models, Model{Name: name, Size: formatModelSize(entry.Size)})
+	}
+	return models, nil
+}
+
+func formatModelSize(bytes int64) string {
+	const gigabyte = 1024 * 1024 * 1024
+	if bytes <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("%.1f GB", float64(bytes)/float64(gigabyte))
+}

@@ -134,6 +134,9 @@ func validateDirectPrompt(prompt string) error {
 	if strings.EqualFold(parts[0], slashCommandHelp) {
 		return fmt.Errorf("slash command %s is not supported in direct mode", slashCommandHelp)
 	}
+	if strings.EqualFold(parts[0], slashCommandModels) {
+		return fmt.Errorf("slash command %s is not supported in direct mode", slashCommandModels)
+	}
 	return nil
 }
 

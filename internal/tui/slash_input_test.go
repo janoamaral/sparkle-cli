@@ -17,6 +17,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/logico/sparkle-cli/internal/config"
 	"github.com/logico/sparkle-cli/internal/i18n"
+	"github.com/logico/sparkle-cli/internal/models"
 	"github.com/logico/sparkle-cli/internal/ollama"
 	"github.com/logico/sparkle-cli/internal/search"
 	"github.com/logico/sparkle-cli/internal/slash"
@@ -105,7 +106,7 @@ func TestSlashCommandSuggestionsSorted(t *testing.T) {
 	}
 
 	got := slashCommandSuggestions(commands)
-	want := []string{"/explain ", "/fix ", "/generate-code ", "/help "}
+	want := []string{"/explain ", "/fix ", "/generate-code ", "/help ", "/models "}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("slashCommandSuggestions() = %v, want %v", got, want)
 	}
@@ -2465,4 +2466,84 @@ func TestHandleStreamErrShowsCanceledOnlyForUserCancellation(t *testing.T) {
 	if len(m.blocks) == 0 || m.blocks[len(m.blocks)-1].raw != "Peticion cancelada" {
 		t.Fatalf("last error block = %#v, want explicit user cancellation", m.blocks)
 	}
+}
+
+type fakeModelsProvider struct {
+	models []models.Model
+	err    error
+}
+
+func (f *fakeModelsProvider) Name() string { return "fake" }
+func (f *fakeModelsProvider) ListModels(_ context.Context) ([]models.Model, error) {
+	return f.models, f.err
+}
+
+func TestOpenModelsPopupFetchesAndSelectUpdatesChatModel(t *testing.T) {
+	m := newModel(config.Config{Model: "gemma4"}, "")
+	m.modelsProvider = &fakeModelsProvider{models: []models.Model{
+		{Name: "llama3:latest", Size: "4.0 GB"},
+		{Name: "qwen2.5"},
+	}}
+
+	cmd := m.openModelsPopup()
+	if !m.modelsOpen || !m.modelsLoading {
+		t.Fatalf("popup state = open=%v loading=%v, want open+loading", m.modelsOpen, m.modelsLoading)
+	}
+	if cmd == nil {
+		t.Fatal("openModelsPopup() returned nil cmd")
+	}
+
+	msg := executeCmd(t, cmd)
+	loaded, ok := msg.(modelsLoadedMsg)
+	if !ok {
+		t.Fatalf("cmd msg = %T, want modelsLoadedMsg", msg)
+	}
+	if len(loaded.models) != 2 || loaded.models[0].Name != "llama3:latest" {
+		t.Fatalf("loaded models = %+v", loaded.models)
+	}
+
+	m.handleModelsLoaded(loaded)
+	if m.modelsLoading {
+		t.Fatal("modelsLoading = true, want false after load")
+	}
+	if len(m.modelsFiltered) != 2 || m.modelsIndex != 0 {
+		t.Fatalf("filtered = %+v index = %d", m.modelsFiltered, m.modelsIndex)
+	}
+
+	m.selectCurrentModel()
+	if m.chatModel != "llama3:latest" {
+		t.Fatalf("chatModel = %q, want llama3:latest", m.chatModel)
+	}
+	if m.modelsOpen {
+		t.Fatal("popup should close after selection")
+	}
+}
+
+func TestApplyModelsFilterNarrowsByName(t *testing.T) {
+	m := newModel(config.Config{Model: "gemma4"}, "")
+	m.modelsItems = []models.Model{
+		{Name: "llama3:latest"},
+		{Name: "qwen2.5"},
+		{Name: "qwen2.5-coder"},
+	}
+	m.modelsFilter = "qwen"
+	m.applyModelsFilter()
+	if len(m.modelsFiltered) != 2 {
+		t.Fatalf("filtered = %v, want 2 qwen models", m.modelsFiltered)
+	}
+	if m.modelsIndex != 0 {
+		t.Fatalf("index = %d, want 0 after filter", m.modelsIndex)
+	}
+}
+
+func executeCmd(t *testing.T, cmd tea.Cmd) tea.Msg {
+	t.Helper()
+	if cmd == nil {
+		t.Fatal("cmd is nil")
+	}
+	msg := cmd()
+	if msg == nil {
+		t.Fatal("cmd() returned nil msg")
+	}
+	return msg
 }
