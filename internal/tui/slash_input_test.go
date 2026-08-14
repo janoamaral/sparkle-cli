@@ -106,7 +106,7 @@ func TestSlashCommandSuggestionsSorted(t *testing.T) {
 	}
 
 	got := slashCommandSuggestions(commands)
-	want := []string{"/explain ", "/fix ", "/generate-code ", "/help ", "/models "}
+	want := []string{"/explain ", "/fix ", "/generate-code ", "/help ", "/models ", "/themes "}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("slashCommandSuggestions() = %v, want %v", got, want)
 	}
@@ -2533,6 +2533,55 @@ func TestApplyModelsFilterNarrowsByName(t *testing.T) {
 	}
 	if m.modelsIndex != 0 {
 		t.Fatalf("index = %d, want 0 after filter", m.modelsIndex)
+	}
+}
+
+func TestThemesPopupFiltersSelectsCancelsAndPreservesConversation(t *testing.T) {
+	themes := config.BuiltinThemes()
+	themes["custom"] = config.Theme{
+		BGBase: "#000000", BGRaised: "#111111", Border: "#222222", Text: "#eeeeee", TextMuted: "#bbbbbb", TextSubtle: "#888888", Status: "#aaaaaa", Accent: "#3366ff", AccentSoft: "#33aaff", Success: "#33cc66", Error: "#ff3366",
+	}
+	m := newModel(config.Config{Theme: "default", Themes: themes}, "")
+	m.appendBlock("user", "keep this")
+
+	handled, cmd := m.handleBuiltInSlash("/themes")
+	if !handled || cmd != nil || !m.themesOpen {
+		t.Fatalf("/themes = handled=%v cmd=%v open=%v", handled, cmd, m.themesOpen)
+	}
+	if len(m.themesItems) != 6 || !strings.Contains(m.renderThemesModal(), "custom") {
+		t.Fatalf("themes = %v, want built-ins and custom", m.themesItems)
+	}
+	_, _ = m.handleThemesKey(tea.KeyMsg{Type: tea.KeyDown})
+	if m.themesIndex != 1 {
+		t.Fatalf("down index = %d, want 1", m.themesIndex)
+	}
+	_, _ = m.handleThemesKey(tea.KeyMsg{Type: tea.KeyUp})
+	if m.themesIndex != 0 {
+		t.Fatalf("up index = %d, want 0", m.themesIndex)
+	}
+
+	m.themesFilter = "moon"
+	m.applyThemesFilter()
+	if !reflect.DeepEqual(m.themesFiltered, []string{"tokyonight-moon"}) {
+		t.Fatalf("filtered themes = %v", m.themesFiltered)
+	}
+	m.selectCurrentTheme()
+	if m.themesOpen || m.colors.name != "tokyonight-moon" {
+		t.Fatalf("selection = open=%v theme=%q", m.themesOpen, m.colors.name)
+	}
+	if len(m.blocks) != 1 || m.blocks[0].raw != "keep this" || m.blocks[0].rendered == "" {
+		t.Fatalf("conversation changed after theme selection: %+v", m.blocks)
+	}
+
+	m.openThemesPopup()
+	m.themesFilter = "missing"
+	m.applyThemesFilter()
+	m.selectCurrentTheme()
+	if !m.themesOpen || m.colors.name != "tokyonight-moon" {
+		t.Fatalf("empty selection = open=%v theme=%q", m.themesOpen, m.colors.name)
+	}
+	if handled, _ := m.handleThemesKey(tea.KeyMsg{Type: tea.KeyEsc}); !handled || m.themesOpen {
+		t.Fatalf("escape = handled=%v open=%v", handled, m.themesOpen)
 	}
 }
 

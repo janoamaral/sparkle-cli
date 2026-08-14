@@ -138,15 +138,24 @@ var spanishTranslations = map[string]string{
 	"status.feedback_negative":      "Marcada como no util.",
 
 	// Selector de modelos (/models)
-	"status.models_loading":      "Obteniendo modelos disponibles...",
-	"status.models_loaded":        "Modelos cargados. Selecciona uno y presiona Enter.",
-	"status.models_unavailable":   "No hay proveedor de modelos disponible.",
-	"status.model_selected":       "Modelo cambiado a %s.",
-	"help.slash.models":           "Cambiar el modelo de chat",
-	"models.modal.title":          "Modelos",
-	"models.modal.hint":           "Escribe para filtrar · Up/Down navega · Enter selecciona · Esc cancela",
-	"models.modal.filter":         "filtro: %s",
-	"models.modal.empty":          "No hay modelos que coincidan con el filtro.",
+	"status.models_loading":     "Obteniendo modelos disponibles...",
+	"status.models_loaded":      "Modelos cargados. Selecciona uno y presiona Enter.",
+	"status.models_unavailable": "No hay proveedor de modelos disponible.",
+	"status.model_selected":     "Modelo cambiado a %s.",
+	"help.slash.models":         "Cambiar el modelo de chat",
+	"models.modal.title":        "Modelos",
+	"models.modal.hint":         "Escribe para filtrar · Up/Down navega · Enter selecciona · Esc cancela",
+	"models.modal.filter":       "filtro: %s",
+	"models.modal.empty":        "No hay modelos que coincidan con el filtro.",
+
+	// Selector de temas (/themes)
+	"status.themes_loaded":  "Temas cargados. Selecciona uno y presiona Enter.",
+	"status.theme_selected": "Tema cambiado a %s.",
+	"help.slash.themes":     "Cambiar el tema de la interfaz",
+	"themes.modal.title":    "Temas",
+	"themes.modal.hint":     "Escribe para filtrar · Up/Down navega · Enter selecciona · Esc cancela",
+	"themes.modal.filter":   "filtro: %s",
+	"themes.modal.empty":    "No hay temas que coincidan con el filtro.",
 
 	// Reasoning placeholder
 	"reasoning.placeholder": "Razonando...",

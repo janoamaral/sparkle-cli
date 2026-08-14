@@ -12,6 +12,8 @@ Slash commands are shortcuts expanded before sending content to Ollama.
 - `/generate-code`
 - `/search`
 - `/config`
+- `/models`
+- `/themes`
 
 ## Examples
 
@@ -21,6 +23,8 @@ Slash commands are shortcuts expanded before sending content to Ollama.
 - `/generate-code list all files larger than 500MB`
 - `/search how to change sudo prompt`
 - `/config`
+- `/models`
+- `/themes`
 
 ## Autocomplete
 
@@ -116,4 +120,3 @@ Notes:
 - `/config` does not call the LLM.
 - On successful reload, `/config` is not added as a user message block in conversation history.
 - On successful reload, input is cleared so you can continue with a new command immediately.
-

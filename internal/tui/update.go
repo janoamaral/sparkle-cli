@@ -146,6 +146,9 @@ func (m *model) handleKeyMsg(msg tea.KeyMsg) (bool, tea.Cmd) {
 			return true, cmd
 		}
 	}
+	if m.themesOpen {
+		return m.handleThemesKey(msg)
+	}
 
 	if handled, cmd := m.handleExitKey(msg); handled {
 		return true, cmd
@@ -290,6 +293,35 @@ func (m *model) handleModelsLoaded(msg modelsLoadedMsg) {
 	})
 	m.applyModelsFilter()
 	m.setStatus(m.localizer.Get("status.models_loaded"))
+}
+
+func (m *model) handleThemesKey(msg tea.KeyMsg) (bool, tea.Cmd) {
+	switch msg.String() {
+	case "esc", "ctrl+c":
+		m.closeThemesPopup()
+	case "up":
+		if len(m.themesFiltered) > 0 {
+			m.themesIndex = (m.themesIndex - 1 + len(m.themesFiltered)) % len(m.themesFiltered)
+		}
+	case "down":
+		if len(m.themesFiltered) > 0 {
+			m.themesIndex = (m.themesIndex + 1) % len(m.themesFiltered)
+		}
+	case "enter":
+		m.selectCurrentTheme()
+	case "backspace":
+		runes := []rune(m.themesFilter)
+		if len(runes) > 0 {
+			m.themesFilter = string(runes[:len(runes)-1])
+			m.applyThemesFilter()
+		}
+	default:
+		if len(msg.Runes) == 1 && unicode.IsPrint(msg.Runes[0]) {
+			m.themesFilter += string(msg.Runes[0])
+			m.applyThemesFilter()
+		}
+	}
+	return true, nil
 }
 
 func (m *model) handleSlashAutocompleteKey(msg tea.KeyMsg) (bool, tea.Cmd) {
@@ -778,7 +810,7 @@ func (m *model) updateComponents(msg tea.Msg) []tea.Cmd {
 	cmds := make([]tea.Cmd, 0, 3)
 	if !m.requesting {
 		if !m.sourceBusy {
-			if m.helpModalOpen || m.modelsOpen {
+			if m.helpModalOpen || m.modelsOpen || m.themesOpen {
 				// Keep input and cursor frozen while modal is open.
 			} else if m.state == stateSourceView && m.sourceSearchModalOpen {
 				var cmd tea.Cmd
@@ -797,7 +829,7 @@ func (m *model) updateComponents(msg tea.Msg) []tea.Cmd {
 	forwardToViewport := true
 	if keyMsg, ok := msg.(tea.KeyMsg); ok {
 		forwardToViewport = keyMsg.String() == "up" || keyMsg.String() == "down"
-		if m.helpModalOpen || m.modelsOpen || (m.state == stateSourceView && m.sourceSearchModalOpen) {
+		if m.helpModalOpen || m.modelsOpen || m.themesOpen || (m.state == stateSourceView && m.sourceSearchModalOpen) {
 			forwardToViewport = false
 		}
 	}
