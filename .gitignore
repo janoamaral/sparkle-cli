@@ -1,3 +1,4 @@
 main
 sparkle-cli
 /main
+/.codegraph/daemon.pid
