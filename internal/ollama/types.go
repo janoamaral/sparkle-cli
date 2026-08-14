@@ -52,3 +52,17 @@ type embedResponse struct {
 type modelOnlyRequest struct {
 	Model string `json:"model"`
 }
+
+type Model struct {
+	Name string
+	Size string
+}
+
+type tagsResponse struct {
+	Models []tagsModel `json:"models"`
+}
+
+type tagsModel struct {
+	Name string `json:"name"`
+	Size int64  `json:"size"`
+}

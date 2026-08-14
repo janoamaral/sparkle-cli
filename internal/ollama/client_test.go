@@ -100,3 +100,34 @@ func TestStreamChatWithModelWithThinkingIncludesThinkFlag(t *testing.T) {
 		t.Fatalf("request think = %#v, want true", payload.Think)
 	}
 }
+
+func TestListModelsParsesTagsResponse(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/tags" || r.Method != http.MethodGet {
+			t.Fatalf("request = %s %s, want GET /api/tags", r.Method, r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"models":[{"name":"llama3:latest","size":4023738152},{"name":"qwen2.5"}]}`))
+	}))
+	defer server.Close()
+
+	client := NewClient(server.URL, "gemma3")
+	got, err := client.ListModels(context.Background())
+	if err != nil {
+		t.Fatalf("ListModels() error = %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("ListModels() = %v, want 2 models", got)
+	}
+	if got[0].Name != "llama3:latest" {
+		t.Fatalf("got[0].Name = %q, want llama3:latest", got[0].Name)
+	}
+	if got[0].Size == "" {
+		t.Fatalf("got[0].Size empty, want humanized size")
+	}
+	if got[1].Name != "qwen2.5" || got[1].Size != "" {
+		t.Fatalf("got[1] = %+v, want {qwen2.5 }", got[1])
+	}
+}

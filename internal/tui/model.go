@@ -27,6 +27,7 @@ import (
 	"github.com/logico/sparkle-cli/internal/config"
 	"github.com/logico/sparkle-cli/internal/feedback"
 	"github.com/logico/sparkle-cli/internal/i18n"
+	"github.com/logico/sparkle-cli/internal/models"
 	"github.com/logico/sparkle-cli/internal/ollama"
 	"github.com/logico/sparkle-cli/internal/profiler"
 	"github.com/logico/sparkle-cli/internal/search"
@@ -83,6 +84,7 @@ const (
 	slashCommandFix          = "/fix"
 	slashCommandConfig       = "/config"
 	slashCommandHelp         = "/help"
+	slashCommandModels       = "/models"
 )
 
 type slashPillPalette struct {
@@ -355,6 +357,15 @@ type model struct {
 	slashAutocompletePrefix    string
 	helpModalOpen              bool
 	helpModalScroll            int
+	chatModel                  string
+	modelsProvider             models.Provider
+	modelsOpen                 bool
+	modelsLoading              bool
+	modelsItems                []models.Model
+	modelsFiltered             []models.Model
+	modelsIndex                int
+	modelsFilter               string
+	modelsLoadErr              string
 }
 
 func noOpActivity() {
@@ -533,6 +544,9 @@ func newModelWithTracker(cfg config.Config, initialContext string, tracker profi
 		filteredSlashCommands:   []string{},
 		slashAutocompleteIndex:  -1,
 		slashAutocompletePrefix: "",
+		chatModel:               strings.TrimSpace(cfg.Model),
+		modelsProvider:          models.NewOllamaProvider(client),
+		modelsIndex:             -1,
 	}
 	model.refreshViewport()
 	return model
@@ -574,6 +588,10 @@ func (m *model) rebuildSearchRuntime() {
 	}
 
 	m.client = ollama.NewClient(m.cfg.OllamaURL, m.cfg.Model)
+	m.modelsProvider = models.NewOllamaProvider(m.client)
+	if trimmed := strings.TrimSpace(m.chatModel); trimmed == "" {
+		m.chatModel = strings.TrimSpace(m.cfg.Model)
+	}
 	feedbackStore, err := feedback.Open(feedback.Options{
 		ConfigPath:     m.configPath,
 		Embedder:       m.client,
@@ -1808,6 +1826,13 @@ func (m model) modeLabel() string {
 	}
 }
 
+func (m model) chatModelLabel() string {
+	if trimmed := strings.TrimSpace(m.chatModel); trimmed != "" {
+		return trimmed
+	}
+	return strings.TrimSpace(m.cfg.Model)
+}
+
 func (m *model) cycleMode() {
 	switch m.mode {
 	case modeNormal:
@@ -1862,8 +1887,8 @@ func formatTokenUsage(usage tokenUsage) string {
 }
 
 func slashCommandSuggestions(commands map[string]config.SlashCommand) []string {
-	names := make([]string, 0, len(commands)+1)
-	seen := make(map[string]struct{}, len(commands)+1)
+	names := make([]string, 0, len(commands)+2)
+	seen := make(map[string]struct{}, len(commands)+2)
 	for name := range commands {
 		trimmed := strings.TrimSpace(name)
 		if trimmed == "" {
@@ -1874,13 +1899,15 @@ func slashCommandSuggestions(commands map[string]config.SlashCommand) []string {
 	}
 	seen[strings.TrimPrefix(slashCommandHelp, "/")] = struct{}{}
 	names = append(names, slashCommandHelp+" ")
+	seen[strings.TrimPrefix(slashCommandModels, "/")] = struct{}{}
+	names = append(names, slashCommandModels+" ")
 	sort.Strings(names)
 
 	return names
 }
 
 func filterSlashCommands(commands map[string]config.SlashCommand, prefix string) []string {
-	all := make([]string, 0, len(commands)+1)
+	all := make([]string, 0, len(commands)+2)
 	for name := range commands {
 		trimmed := strings.TrimSpace(name)
 		if trimmed != "" {
@@ -1888,6 +1915,7 @@ func filterSlashCommands(commands map[string]config.SlashCommand, prefix string)
 		}
 	}
 	all = append(all, strings.TrimPrefix(slashCommandHelp, "/"))
+	all = append(all, strings.TrimPrefix(slashCommandModels, "/"))
 
 	var filtered []string
 	for _, name := range all {
@@ -1984,6 +2012,9 @@ func exactSlashCommand(input string, commands map[string]config.SlashCommand) (s
 	command := input[:slashEnd]
 	name := strings.TrimPrefix(command, "/")
 	if name == strings.TrimPrefix(slashCommandHelp, "/") {
+		return command, input[slashEnd:], true
+	}
+	if name == strings.TrimPrefix(slashCommandModels, "/") {
 		return command, input[slashEnd:], true
 	}
 	if _, ok := commands[name]; !ok {
@@ -2302,8 +2333,8 @@ func startIdleTimeoutWatcher(ctx context.Context, timeout time.Duration, cancel 
 }
 
 func (m *model) startRequest(prompt string) tea.Cmd {
-	if m.handleBuiltInSlash(prompt) {
-		return nil
+	if handled, cmd := m.handleBuiltInSlash(prompt); handled {
+		return cmd
 	}
 
 	expansion, err := slash.Resolve(prompt, m.cfg)
@@ -2334,7 +2365,7 @@ func (m *model) startRequest(prompt string) tea.Cmd {
 	m.reasoningPulseStep = -1
 
 	resolvedPrompt := expansion.Prompt
-	requestModel := strings.TrimSpace(m.cfg.Model)
+	requestModel := strings.TrimSpace(m.chatModel)
 	if strings.TrimSpace(expansion.Model) != "" {
 		requestModel = strings.TrimSpace(expansion.Model)
 	}
@@ -2364,23 +2395,27 @@ func (m *model) startRequest(prompt string) tea.Cmd {
 	return tea.Batch(waitForStream(streamCh), idleTick())
 }
 
-func (m *model) handleBuiltInSlash(prompt string) bool {
+func (m *model) handleBuiltInSlash(prompt string) (bool, tea.Cmd) {
 	trimmed := strings.TrimSpace(prompt)
 	if trimmed == "" {
-		return false
+		return false, nil
 	}
 
 	parts := strings.Fields(trimmed)
 	if len(parts) == 0 {
-		return false
+		return false, nil
 	}
 
 	if strings.EqualFold(parts[0], slashCommandHelp) {
 		m.openHelpModal()
-		return true
+		return true, nil
 	}
 
-	return false
+	if strings.EqualFold(parts[0], slashCommandModels) {
+		return true, m.openModelsPopup()
+	}
+
+	return false, nil
 }
 
 func (m *model) openHelpModal() {
@@ -2391,12 +2426,98 @@ func (m *model) openHelpModal() {
 	m.input.CursorEnd()
 }
 
+type modelsLoadedMsg struct {
+	models []models.Model
+	err    error
+}
+
+func (m *model) openModelsPopup() tea.Cmd {
+	m.modelsOpen = true
+	m.modelsLoading = true
+	m.modelsItems = nil
+	m.modelsFiltered = nil
+	m.modelsIndex = -1
+	m.modelsFilter = ""
+	m.modelsLoadErr = ""
+	m.input.SetValue("")
+	m.input.Blur()
+	m.setStatus(m.localizer.Get("status.models_loading"))
+
+	provider := m.modelsProvider
+	if provider == nil {
+		m.modelsLoading = false
+		m.modelsLoadErr = m.localizer.Get("status.models_unavailable")
+		return nil
+	}
+
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		available, err := provider.ListModels(ctx)
+		return modelsLoadedMsg{models: available, err: err}
+	}
+}
+
+func (m *model) resetModelsPopup() {
+	m.modelsOpen = false
+	m.modelsLoading = false
+	m.modelsItems = nil
+	m.modelsFiltered = nil
+	m.modelsIndex = -1
+	m.modelsFilter = ""
+	m.modelsLoadErr = ""
+}
+
+func (m *model) closeModelsPopup() {
+	m.resetModelsPopup()
+	m.input.SetValue("")
+	m.input.Focus()
+	m.input.CursorEnd()
+}
+
+func (m *model) applyModelsFilter() {
+	filter := strings.TrimSpace(m.modelsFilter)
+	if filter == "" {
+		m.modelsFiltered = append([]models.Model(nil), m.modelsItems...)
+	} else {
+		needle := strings.ToLower(filter)
+		m.modelsFiltered = m.modelsFiltered[:0]
+		for _, candidate := range m.modelsItems {
+			if strings.Contains(strings.ToLower(candidate.Name), needle) {
+				m.modelsFiltered = append(m.modelsFiltered, candidate)
+			}
+		}
+	}
+	if m.modelsIndex < 0 || m.modelsIndex >= len(m.modelsFiltered) {
+		m.modelsIndex = 0
+		if len(m.modelsFiltered) == 0 {
+			m.modelsIndex = -1
+		}
+	}
+}
+
+func (m *model) selectCurrentModel() {
+	if m.modelsIndex < 0 || m.modelsIndex >= len(m.modelsFiltered) {
+		return
+	}
+	selected := strings.TrimSpace(m.modelsFiltered[m.modelsIndex].Name)
+	if selected == "" {
+		return
+	}
+	m.chatModel = selected
+	m.setStatus(fmt.Sprintf(m.localizer.Get("status.model_selected"), selected))
+	m.resetModelsPopup()
+	m.input.SetValue("")
+	m.input.Focus()
+	m.input.CursorEnd()
+}
+
 func (m *model) startSearchModelWarmup() {
 	if m == nil || m.client == nil {
 		return
 	}
 
-	modelName := strings.TrimSpace(m.cfg.Model)
+	modelName := strings.TrimSpace(m.chatModel)
 	if modelName == "" {
 		return
 	}
@@ -2920,7 +3041,7 @@ func (m *model) startSourceQuestion(prompt string) tea.Cmd {
 	m.input.Blur()
 	m.setStatus(m.localizer.Get("status.llm_on_source"))
 	source := *m.sourceDocument
-	requestModel := strings.TrimSpace(m.cfg.Model)
+	requestModel := strings.TrimSpace(m.chatModel)
 	return func() tea.Msg {
 		answer, _, err := m.collectLLMResponse(ctx, requestModel, []ollama.ChatMessage{{Role: "user", Content: m.buildSourceQuestionPrompt(source, prompt)}})
 		if err != nil {
