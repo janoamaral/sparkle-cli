@@ -85,6 +85,7 @@ const (
 	slashCommandConfig       = "/config"
 	slashCommandHelp         = "/help"
 	slashCommandModels       = "/models"
+	slashCommandThemes       = "/themes"
 )
 
 type slashPillPalette struct {
@@ -129,31 +130,27 @@ var slashCommandGlyphs = map[string]string{
 	slashCommandFix:          "󰁨",
 	slashCommandConfig:       "",
 	slashCommandHelp:         "󰋖",
+	slashCommandThemes:       "",
 }
 
 func (usage tokenUsage) total() int {
 	return usage.system + usage.content
 }
 
-func resolveColorScheme(name string) colorScheme {
-	switch strings.ToLower(strings.TrimSpace(name)) {
-	case "", "default":
-		fallthrough
-	default:
-		return colorScheme{
-			name:       "default",
-			bgBase:     "#181818",
-			bgRaised:   "#262626",
-			border:     "#343434",
-			text:       "#e7e7e7",
-			textMuted:  "#9a9a9a",
-			textSubtle: "#7e7e7e",
-			status:     "#b3b3b3",
-			accent:     "#81a1c1",
-			accentSoft: "#88c0d0",
-			success:    "#8fbcbb",
-			error:      "#bf616a",
-		}
+func resolveColorScheme(name string, themes map[string]config.Theme) colorScheme {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if name == "" {
+		name = "default"
+	}
+	theme, ok := themes[name]
+	if !ok {
+		theme = config.BuiltinThemes()["default"]
+		name = "default"
+	}
+	return colorScheme{
+		name: name, bgBase: theme.BGBase, bgRaised: theme.BGRaised, border: theme.Border,
+		text: theme.Text, textMuted: theme.TextMuted, textSubtle: theme.TextSubtle, status: theme.Status,
+		accent: theme.Accent, accentSoft: theme.AccentSoft, success: theme.Success, error: theme.Error,
 	}
 }
 
@@ -366,6 +363,11 @@ type model struct {
 	modelsIndex                int
 	modelsFilter               string
 	modelsLoadErr              string
+	themesOpen                 bool
+	themesItems                []string
+	themesFiltered             []string
+	themesIndex                int
+	themesFilter               string
 }
 
 func noOpActivity() {
@@ -407,6 +409,55 @@ type styles struct {
 	separator       lipgloss.Style
 	statusIndicator lipgloss.Style
 	modeIndicator   lipgloss.Style
+}
+
+func (m *model) userBlockBackground() string {
+	if m.colors.name == "default" {
+		return userBlockBackgroundHex
+	}
+	return m.colors.bgRaised
+}
+
+func (m *model) applyTheme(name string) {
+	m.colors = resolveColorScheme(name, m.cfg.Themes)
+	m.cfg.Theme = m.colors.name
+	bgBase := lipgloss.Color(m.colors.bgBase)
+	bgRaised := lipgloss.Color(m.colors.bgRaised)
+	userBackground := lipgloss.Color(m.userBlockBackground())
+
+	m.input.PromptStyle = lipgloss.NewStyle().Foreground(lipgloss.Color(m.colors.accent)).Background(bgRaised).Bold(true)
+	m.input.TextStyle = lipgloss.NewStyle().Foreground(lipgloss.Color(m.colors.text)).Background(bgRaised)
+	m.input.PlaceholderStyle = lipgloss.NewStyle().Foreground(lipgloss.Color(m.colors.textMuted)).Background(bgRaised)
+	m.input.CompletionStyle = lipgloss.NewStyle().Foreground(lipgloss.Color(m.colors.textMuted)).Background(bgRaised)
+	m.sourceSearchInput.PromptStyle = lipgloss.NewStyle().Foreground(lipgloss.Color(m.colors.accent)).Background(bgRaised)
+	m.sourceSearchInput.TextStyle = lipgloss.NewStyle().Foreground(lipgloss.Color(m.colors.text)).Background(bgRaised)
+	m.sourceSearchInput.PlaceholderStyle = lipgloss.NewStyle().Foreground(lipgloss.Color(m.colors.textMuted)).Background(bgRaised)
+	m.sourceSearchInput.Cursor.Style = lipgloss.NewStyle().Foreground(lipgloss.Color(m.colors.text)).Background(bgRaised)
+	m.sourceSearchInput.Cursor.TextStyle = lipgloss.NewStyle().Foreground(lipgloss.Color(m.colors.text)).Background(bgRaised)
+	m.viewport.Style = m.viewport.Style.Background(bgBase)
+	m.sidebar.Style = m.sidebar.Style.Background(bgRaised)
+	m.spinner.Style = lipgloss.NewStyle().Foreground(lipgloss.Color(m.colors.success)).Background(bgBase)
+	m.styles = styles{
+		frame:           lipgloss.NewStyle().Padding(1, 2, 0, 2).Background(bgBase),
+		conversation:    lipgloss.NewStyle().Background(bgBase),
+		assistantBlock:  lipgloss.NewStyle().Background(bgBase),
+		thinkingBlock:   lipgloss.NewStyle().Foreground(lipgloss.Color(m.colors.textSubtle)).Faint(true).Italic(true).Background(bgBase),
+		inputBox:        lipgloss.NewStyle().BorderStyle(lipgloss.ThickBorder()).BorderLeft(true).BorderForeground(lipgloss.Color(m.colors.accent)).Padding(1, 0).PaddingLeft(2).Background(bgRaised),
+		help:            lipgloss.NewStyle().Foreground(lipgloss.Color(m.colors.textMuted)).Background(bgBase),
+		error:           lipgloss.NewStyle().Foreground(lipgloss.Color(m.colors.error)).Background(bgBase),
+		status:          lipgloss.NewStyle().Foreground(lipgloss.Color(m.colors.status)).Background(bgBase),
+		userBlock:       lipgloss.NewStyle().BorderStyle(lipgloss.ThickBorder()).BorderLeft(true).BorderForeground(lipgloss.Color(m.colors.accent)).Padding(1, 2).Background(userBackground),
+		userText:        lipgloss.NewStyle().Foreground(lipgloss.Color(m.colors.text)).Background(userBackground),
+		progressPending: lipgloss.NewStyle().Foreground(lipgloss.Color(m.colors.textSubtle)).Background(bgBase).Faint(true),
+		progressDone:    lipgloss.NewStyle().Foreground(lipgloss.Color(m.colors.success)).Background(bgBase),
+		progressInfo:    lipgloss.NewStyle().Foreground(lipgloss.Color(m.colors.status)).Background(bgBase),
+		keyBinding:      lipgloss.NewStyle().Foreground(lipgloss.Color(m.colors.accent)).Background(bgBase),
+		slashCommand:    lipgloss.NewStyle().Foreground(lipgloss.Color(m.colors.accentSoft)).Background(bgRaised).Bold(true),
+		separator:       lipgloss.NewStyle().Foreground(lipgloss.Color(m.colors.border)).Background(bgBase),
+		statusIndicator: lipgloss.NewStyle().Foreground(lipgloss.Color(m.colors.success)).Background(bgBase),
+		modeIndicator:   lipgloss.NewStyle().Foreground(lipgloss.Color(m.colors.accent)).Background(bgRaised),
+	}
+	m.rebuildRenderer()
 }
 
 func Run(cfg config.Config, configPath string, initialContext string, tracker profiler.Tracker) (string, int, error) {
@@ -453,15 +504,14 @@ func newModelWithTracker(cfg config.Config, initialContext string, tracker profi
 		cfg.Editor = normalizedEditor
 	}
 
-	colors := resolveColorScheme(cfg.Theme)
+	if len(cfg.Themes) == 0 {
+		cfg.Themes = config.BuiltinThemes()
+	}
+	colors := resolveColorScheme(cfg.Theme, cfg.Themes)
 	localizer := i18n.New()
 
 	input := textinput.New()
 	input.Prompt = ""
-	input.PromptStyle = lipgloss.NewStyle().Foreground(lipgloss.Color(colors.accent)).Background(lipgloss.Color(colors.bgRaised)).Bold(true)
-	input.TextStyle = lipgloss.NewStyle().Foreground(lipgloss.Color(colors.text)).Background(lipgloss.Color(colors.bgRaised))
-	input.PlaceholderStyle = lipgloss.NewStyle().Foreground(lipgloss.Color(colors.textMuted)).Background(lipgloss.Color(colors.bgRaised))
-	input.CompletionStyle = lipgloss.NewStyle().Foreground(lipgloss.Color(colors.textMuted)).Background(lipgloss.Color(colors.bgRaised))
 	input.SetValue(initialContext)
 	input.CursorEnd()
 	input.Focus()
@@ -471,45 +521,14 @@ func newModelWithTracker(cfg config.Config, initialContext string, tracker profi
 
 	sourceSearchInput := textinput.New()
 	sourceSearchInput.Prompt = ""
-	sourceSearchInput.PromptStyle = lipgloss.NewStyle().Foreground(lipgloss.Color(colors.accent)).Background(lipgloss.Color(colors.bgRaised))
-	sourceSearchInput.TextStyle = lipgloss.NewStyle().Foreground(lipgloss.Color(colors.text)).Background(lipgloss.Color(colors.bgRaised))
-	sourceSearchInput.PlaceholderStyle = lipgloss.NewStyle().Foreground(lipgloss.Color(colors.textMuted)).Background(lipgloss.Color(colors.bgRaised))
-	sourceSearchInput.Cursor.Style = lipgloss.NewStyle().Foreground(lipgloss.Color("#e4eef5")).Background(lipgloss.Color(colors.bgRaised))
-	sourceSearchInput.Cursor.TextStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#e4eef5")).Background(lipgloss.Color(colors.bgRaised))
 	sourceSearchInput.Placeholder = ""
 	sourceSearchInput.ShowSuggestions = false
 	sourceSearchInput.CharLimit = 0
 
 	vp := viewport.New(0, 0)
-	vp.Style = lipgloss.NewStyle().Background(lipgloss.Color(colors.bgBase))
 	sidebar := viewport.New(0, 0)
-	sidebar.Style = lipgloss.NewStyle().Background(lipgloss.Color(colors.bgRaised))
 	sp := spinner.New()
 	sp.Spinner = spinner.Dot
-	sp.Style = lipgloss.NewStyle().Foreground(lipgloss.Color("#3fa266")).Background(lipgloss.Color(colors.bgBase))
-
-	renderer, _ := newMarkdownRenderer(colors, 100)
-
-	sty := styles{
-		frame:           lipgloss.NewStyle().Padding(1, 2, 0, 2).Background(lipgloss.Color(colors.bgBase)),
-		conversation:    lipgloss.NewStyle().Background(lipgloss.Color(colors.bgBase)),
-		assistantBlock:  lipgloss.NewStyle().Background(lipgloss.Color(colors.bgBase)),
-		thinkingBlock:   lipgloss.NewStyle().Foreground(lipgloss.Color(colors.textSubtle)).Faint(true).Italic(true).Background(lipgloss.Color(colors.bgBase)),
-		inputBox:        lipgloss.NewStyle().BorderStyle(lipgloss.ThickBorder()).BorderLeft(true).BorderTop(false).BorderRight(false).BorderBottom(false).BorderForeground(lipgloss.Color(colors.accent)).Padding(1, 0).PaddingLeft(2).Background(lipgloss.Color(colors.bgRaised)),
-		help:            lipgloss.NewStyle().Foreground(lipgloss.Color(colors.textMuted)).Background(lipgloss.Color(colors.bgBase)),
-		error:           lipgloss.NewStyle().Foreground(lipgloss.Color(colors.error)).Background(lipgloss.Color(colors.bgBase)),
-		status:          lipgloss.NewStyle().Foreground(lipgloss.Color(colors.status)).Background(lipgloss.Color(colors.bgBase)),
-		userBlock:       lipgloss.NewStyle().BorderStyle(lipgloss.ThickBorder()).BorderLeft(true).BorderTop(false).BorderRight(false).BorderBottom(false).BorderForeground(lipgloss.Color("#81a0c0")).Padding(1, 2).Background(lipgloss.Color(userBlockBackgroundHex)),
-		userText:        lipgloss.NewStyle().Foreground(lipgloss.Color(colors.text)).Background(lipgloss.Color(userBlockBackgroundHex)),
-		progressPending: lipgloss.NewStyle().Foreground(lipgloss.Color(colors.textSubtle)).Background(lipgloss.Color(colors.bgBase)).Faint(true),
-		progressDone:    lipgloss.NewStyle().Foreground(lipgloss.Color(colors.success)).Background(lipgloss.Color(colors.bgBase)),
-		progressInfo:    lipgloss.NewStyle().Foreground(lipgloss.Color(colors.status)).Background(lipgloss.Color(colors.bgBase)),
-		keyBinding:      lipgloss.NewStyle().Foreground(lipgloss.Color(colors.accent)).Background(lipgloss.Color(colors.bgBase)),
-		slashCommand:    lipgloss.NewStyle().Foreground(lipgloss.Color(colors.accentSoft)).Background(lipgloss.Color(colors.bgRaised)).Bold(true),
-		separator:       lipgloss.NewStyle().Foreground(lipgloss.Color(colors.border)).Background(lipgloss.Color(colors.bgBase)),
-		statusIndicator: lipgloss.NewStyle().Foreground(lipgloss.Color(colors.success)).Background(lipgloss.Color(colors.bgBase)),
-		modeIndicator:   lipgloss.NewStyle().Foreground(lipgloss.Color(colors.accent)).Background(lipgloss.Color(colors.bgRaised)),
-	}
 	client := ollama.NewClient(cfg.OllamaURL, cfg.Model)
 	searchBuilder := newSearchBuilder(cfg, client, tracker)
 
@@ -522,7 +541,6 @@ func newModelWithTracker(cfg config.Config, initialContext string, tracker profi
 		viewport:                vp,
 		sidebar:                 sidebar,
 		spinner:                 sp,
-		renderer:                renderer,
 		activeBlockIndex:        -1,
 		progressBlockIndex:      -1,
 		clipboardWrite:          writeClipboard,
@@ -530,7 +548,6 @@ func newModelWithTracker(cfg config.Config, initialContext string, tracker profi
 		exitCode:                1,
 		initialContext:          initialContext,
 		colors:                  colors,
-		styles:                  sty,
 		searchBuilder:           searchBuilder,
 		profiler:                tracker,
 		feedbackRating:          feedback.VoteNeutral,
@@ -547,7 +564,9 @@ func newModelWithTracker(cfg config.Config, initialContext string, tracker profi
 		chatModel:               strings.TrimSpace(cfg.Model),
 		modelsProvider:          models.NewOllamaProvider(client),
 		modelsIndex:             -1,
+		themesIndex:             -1,
 	}
+	model.applyTheme(colors.name)
 	model.refreshViewport()
 	return model
 }
@@ -619,6 +638,7 @@ func (m *model) applyRuntimeConfig(cfg config.Config, configPath string) {
 
 	m.cfg = cfg
 	m.configPath = strings.TrimSpace(configPath)
+	m.applyTheme(cfg.Theme)
 	m.rebuildSearchRuntime()
 	m.input.SetSuggestions(slashCommandSuggestions(cfg.Commands))
 }
@@ -1525,9 +1545,9 @@ func (m *model) renderUserBlockContentWithWidth(content string, width int) strin
 	} else {
 		remainder = strings.TrimLeftFunc(remainder, unicode.IsSpace)
 		if remainder == "" {
-			rendered = m.renderSlashCommandPill(command, userBlockBackgroundHex)
+			rendered = m.renderSlashCommandPill(command, m.userBlockBackground())
 		} else {
-			rendered = m.renderSlashCommandPill(command, userBlockBackgroundHex) + " " + m.styles.userText.Render(remainder)
+			rendered = m.renderSlashCommandPill(command, m.userBlockBackground()) + " " + m.styles.userText.Render(remainder)
 		}
 	}
 
@@ -1887,8 +1907,8 @@ func formatTokenUsage(usage tokenUsage) string {
 }
 
 func slashCommandSuggestions(commands map[string]config.SlashCommand) []string {
-	names := make([]string, 0, len(commands)+2)
-	seen := make(map[string]struct{}, len(commands)+2)
+	names := make([]string, 0, len(commands)+3)
+	seen := make(map[string]struct{}, len(commands)+3)
 	for name := range commands {
 		trimmed := strings.TrimSpace(name)
 		if trimmed == "" {
@@ -1901,6 +1921,8 @@ func slashCommandSuggestions(commands map[string]config.SlashCommand) []string {
 	names = append(names, slashCommandHelp+" ")
 	seen[strings.TrimPrefix(slashCommandModels, "/")] = struct{}{}
 	names = append(names, slashCommandModels+" ")
+	seen[strings.TrimPrefix(slashCommandThemes, "/")] = struct{}{}
+	names = append(names, slashCommandThemes+" ")
 	sort.Strings(names)
 
 	return names
@@ -2414,6 +2436,10 @@ func (m *model) handleBuiltInSlash(prompt string) (bool, tea.Cmd) {
 	if strings.EqualFold(parts[0], slashCommandModels) {
 		return true, m.openModelsPopup()
 	}
+	if strings.EqualFold(parts[0], slashCommandThemes) {
+		m.openThemesPopup()
+		return true, nil
+	}
 
 	return false, nil
 }
@@ -2510,6 +2536,58 @@ func (m *model) selectCurrentModel() {
 	m.input.SetValue("")
 	m.input.Focus()
 	m.input.CursorEnd()
+}
+
+func (m *model) openThemesPopup() {
+	m.themesOpen = true
+	m.themesItems = m.themesItems[:0]
+	for name := range m.cfg.Themes {
+		m.themesItems = append(m.themesItems, name)
+	}
+	sort.Strings(m.themesItems)
+	m.themesFilter = ""
+	m.themesIndex = -1
+	m.applyThemesFilter()
+	m.input.SetValue("")
+	m.input.Blur()
+	m.setStatus(m.localizer.Get("status.themes_loaded"))
+}
+
+func (m *model) closeThemesPopup() {
+	m.themesOpen = false
+	m.themesItems = nil
+	m.themesFiltered = nil
+	m.themesIndex = -1
+	m.themesFilter = ""
+	m.input.SetValue("")
+	m.input.Focus()
+	m.input.CursorEnd()
+}
+
+func (m *model) applyThemesFilter() {
+	filter := strings.ToLower(strings.TrimSpace(m.themesFilter))
+	m.themesFiltered = m.themesFiltered[:0]
+	for _, name := range m.themesItems {
+		if filter == "" || strings.Contains(strings.ToLower(name), filter) {
+			m.themesFiltered = append(m.themesFiltered, name)
+		}
+	}
+	m.themesIndex = 0
+	if len(m.themesFiltered) == 0 {
+		m.themesIndex = -1
+	}
+}
+
+func (m *model) selectCurrentTheme() {
+	if m.themesIndex < 0 || m.themesIndex >= len(m.themesFiltered) {
+		return
+	}
+	selected := m.themesFiltered[m.themesIndex]
+	m.applyTheme(selected)
+	m.closeThemesPopup()
+	m.refreshViewport()
+	m.refreshSidebar()
+	m.setStatus(fmt.Sprintf(m.localizer.Get("status.theme_selected"), selected))
 }
 
 func (m *model) startSearchModelWarmup() {

@@ -138,15 +138,24 @@ var englishTranslations = map[string]string{
 	"status.feedback_negative":      "Marked as not useful.",
 
 	// Model selector (/models)
-	"status.models_loading":      "Fetching available models...",
-	"status.models_loaded":        "Models loaded. Select one and press Enter.",
-	"status.models_unavailable":   "No model provider available.",
-	"status.model_selected":       "Model changed to %s.",
-	"help.slash.models":           "Switch the chat model",
-	"models.modal.title":          "Models",
-	"models.modal.hint":           "Type to filter · Up/Down navigate · Enter select · Esc cancel",
-	"models.modal.filter":         "filter: %s",
-	"models.modal.empty":          "No models found matching the filter.",
+	"status.models_loading":     "Fetching available models...",
+	"status.models_loaded":      "Models loaded. Select one and press Enter.",
+	"status.models_unavailable": "No model provider available.",
+	"status.model_selected":     "Model changed to %s.",
+	"help.slash.models":         "Switch the chat model",
+	"models.modal.title":        "Models",
+	"models.modal.hint":         "Type to filter · Up/Down navigate · Enter select · Esc cancel",
+	"models.modal.filter":       "filter: %s",
+	"models.modal.empty":        "No models found matching the filter.",
+
+	// Theme selector (/themes)
+	"status.themes_loaded":  "Themes loaded. Select one and press Enter.",
+	"status.theme_selected": "Theme changed to %s.",
+	"help.slash.themes":     "Switch the interface theme",
+	"themes.modal.title":    "Themes",
+	"themes.modal.hint":     "Type to filter · Up/Down navigate · Enter select · Esc cancel",
+	"themes.modal.filter":   "filter: %s",
+	"themes.modal.empty":    "No themes found matching the filter.",
 
 	// Reasoning placeholder
 	"reasoning.placeholder": "Reasoning...",

@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -236,6 +237,101 @@ func TestLoadRejectsUnsupportedEditor(t *testing.T) {
 	}
 	if got := err.Error(); got != "config: editor must be one of neovim, vim, vscode, emacs" {
 		t.Fatalf("Load() error = %q, want unsupported editor message", got)
+	}
+}
+
+const validThemeYAML = `bg_base: "#002b36"
+bg_raised: "#073642"
+border: "#586e75"
+text: "#fdf6e3"
+text_muted: "#93a1a1"
+text_subtle: "#839496"
+status: "#657b83"
+accent: "#268bd2"
+accent_soft: "#2aa198"
+success: "#859900"
+error: "#dc322f"
+`
+
+func TestLoadDiscoversCustomThemes(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, configFileName)
+	themesDir := filepath.Join(dir, "themes")
+	if err := os.Mkdir(themesDir, 0o755); err != nil {
+		t.Fatalf("mkdir themes: %v", err)
+	}
+	if err := os.WriteFile(path, []byte("theme: solarized\n"), 0o644); err != nil {
+		t.Fatalf(writeConfigErrFmt, err)
+	}
+	if err := os.WriteFile(filepath.Join(themesDir, "solarized.yml"), []byte(validThemeYAML), 0o644); err != nil {
+		t.Fatalf("write theme: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(themesDir, "ignored.txt"), []byte("not yaml"), 0o644); err != nil {
+		t.Fatalf("write ignored file: %v", err)
+	}
+	if err := os.Mkdir(filepath.Join(themesDir, "nested.yaml"), 0o755); err != nil {
+		t.Fatalf("mkdir ignored theme: %v", err)
+	}
+
+	cfg, _, err := Load(path)
+	if err != nil {
+		t.Fatalf(loadErrFmt, err)
+	}
+	if got := cfg.Themes["solarized"].Accent; got != "#268bd2" {
+		t.Fatalf("custom theme accent = %q", got)
+	}
+	if _, ok := cfg.Themes["tokyonight-day"]; !ok {
+		t.Fatal("expected built-in Tokyo Night Day theme")
+	}
+}
+
+func TestLoadRejectsInvalidCustomThemes(t *testing.T) {
+	tests := []struct {
+		name    string
+		files   map[string]string
+		wantErr string
+	}{
+		{name: "missing field", files: map[string]string{"broken.yml": "bg_base: '#000000'\n"}, wantErr: "bg_raised"},
+		{name: "invalid color", files: map[string]string{"broken.yml": strings.Replace(validThemeYAML, "#268bd2", "blue", 1)}, wantErr: "accent"},
+		{name: "built-in collision", files: map[string]string{"default.yml": validThemeYAML}, wantErr: "duplicate identifier"},
+		{name: "custom collision", files: map[string]string{"Solarized.yml": validThemeYAML, "solarized.yaml": validThemeYAML}, wantErr: "Solarized.yml"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, configFileName)
+			themesDir := filepath.Join(dir, "themes")
+			if err := os.Mkdir(themesDir, 0o755); err != nil {
+				t.Fatalf("mkdir themes: %v", err)
+			}
+			for name, contents := range tt.files {
+				if err := os.WriteFile(filepath.Join(themesDir, name), []byte(contents), 0o644); err != nil {
+					t.Fatalf("write theme: %v", err)
+				}
+			}
+
+			_, _, err := Load(path)
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("Load() error = %v, want containing %q", err, tt.wantErr)
+			}
+			if !strings.Contains(err.Error(), themesDir) {
+				t.Fatalf("Load() error = %q, want theme path", err)
+			}
+		})
+	}
+}
+
+func TestLoadRejectsUnknownTheme(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, configFileName)
+	if err := os.WriteFile(path, []byte("theme: missing\n"), 0o644); err != nil {
+		t.Fatalf(writeConfigErrFmt, err)
+	}
+
+	_, _, err := Load(path)
+	if err == nil || !strings.Contains(err.Error(), `unknown theme "missing"`) {
+		t.Fatalf("Load() error = %v, want unknown theme", err)
 	}
 }
 

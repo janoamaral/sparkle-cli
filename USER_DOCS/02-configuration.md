@@ -67,6 +67,42 @@ Supported values:
 - `vscode` / `visual studio code`
 - `emacs`
 
+## Themes
+
+Set the persistent startup theme with `theme` in `config.yaml`:
+
+```yaml
+theme: tokyonight-moon
+```
+
+Built-in themes:
+
+- `default`
+- `tokyonight-night`
+- `tokyonight-moon`
+- `tokyonight-storm`
+- `tokyonight-day`
+
+Use `/themes` to switch the theme for the current session. This runtime selection does not rewrite `config.yaml`.
+
+Custom themes are loaded from the `themes` directory next to the active config file. The filename becomes the theme identifier, so `themes/solarized.yml` is selected with `theme: solarized` or from `/themes`.
+
+Each `.yml` or `.yaml` file must define the complete palette using `#RRGGBB` colors:
+
+```yaml
+bg_base: "#002b36"
+bg_raised: "#073642"
+border: "#586e75"
+text: "#fdf6e3"
+text_muted: "#93a1a1"
+text_subtle: "#839496"
+status: "#657b83"
+accent: "#268bd2"
+accent_soft: "#2aa198"
+success: "#859900"
+error: "#dc322f"
+```
+
 ## Slash commands source
 
 You can define commands inline in `commands` and/or in a separate file using:

@@ -11,6 +11,20 @@ type SlashCommand struct {
 	Desc     string   `mapstructure:"desc"`
 }
 
+type Theme struct {
+	BGBase     string `yaml:"bg_base"`
+	BGRaised   string `yaml:"bg_raised"`
+	Border     string `yaml:"border"`
+	Text       string `yaml:"text"`
+	TextMuted  string `yaml:"text_muted"`
+	TextSubtle string `yaml:"text_subtle"`
+	Status     string `yaml:"status"`
+	Accent     string `yaml:"accent"`
+	AccentSoft string `yaml:"accent_soft"`
+	Success    string `yaml:"success"`
+	Error      string `yaml:"error"`
+}
+
 type Config struct {
 	OllamaURL            string                  `mapstructure:"ollama_url"`
 	SearchURL            string                  `mapstructure:"search_url"`
@@ -32,6 +46,7 @@ type Config struct {
 	QdrantTTLHours       int                     `mapstructure:"qdrant_ttl_hours"`
 	QdrantPoolSize       int                     `mapstructure:"qdrant_pool_size"`
 	Theme                string                  `mapstructure:"theme"`
+	Themes               map[string]Theme        `mapstructure:"-"`
 	Logs                 bool                    `mapstructure:"logs"`
 	Profiler             bool                    `mapstructure:"profiler"`
 	Editor               string                  `mapstructure:"editor"`
