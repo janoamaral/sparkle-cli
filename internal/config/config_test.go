@@ -37,6 +37,9 @@ func TestLoadUsesDefaultsWhenFileMissing(t *testing.T) {
 	if _, ok := cfg.Commands["config"]; !ok {
 		t.Fatal("expected default config command")
 	}
+	if provider := cfg.Providers["ollama"]; provider.Base != defaultOllamaURL || provider.Mode != "ollama" {
+		t.Fatalf("unexpected fallback provider: %+v", provider)
+	}
 	if got := cfg.Commands["search"].Kind; got != "search" {
 		t.Fatalf("unexpected search kind: %s", got)
 	}
@@ -47,6 +50,9 @@ func TestLoadUsesDefaultsWhenFileMissing(t *testing.T) {
 
 func assertDefaultConfig(t *testing.T, cfg Config) {
 	t.Helper()
+	if cfg.APIKey != "" {
+		t.Fatalf("unexpected api key: %q", cfg.APIKey)
+	}
 	if cfg.OllamaURL != defaultOllamaURL {
 		t.Fatalf("unexpected ollama url: %s", cfg.OllamaURL)
 	}
@@ -100,7 +106,7 @@ func assertDefaultConfig(t *testing.T, cfg Config) {
 func TestLoadExplicitConfigOverridesDefaults(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, configFileName)
-	content := []byte("ollama_url: http://example.test:11434\nsearch_url: http://search.test/search\nsearch_query_model: gemma3:270m\nmodel: qwen2.5\ntimeout: 42\nlogs: true\neditor: visual studio code\ncommands:\n  fix:\n    template: 'Arregla: {{.Input}}'\n")
+	content := []byte("ollama_url: http://example.test:11434\napi_key: direct-secret\nsearch_url: http://search.test/search\nsearch_query_model: gemma3:270m\nmodel: qwen2.5\ntimeout: 42\nlogs: true\neditor: visual studio code\ncommands:\n  fix:\n    template: 'Arregla: {{.Input}}'\n")
 	if err := os.WriteFile(path, content, 0o644); err != nil {
 		t.Fatalf(writeConfigErrFmt, err)
 	}
@@ -112,6 +118,9 @@ func TestLoadExplicitConfigOverridesDefaults(t *testing.T) {
 
 	if cfg.OllamaURL != "http://example.test:11434" {
 		t.Fatalf("unexpected ollama url: %s", cfg.OllamaURL)
+	}
+	if cfg.APIKey != "direct-secret" {
+		t.Fatalf("unexpected api key: %q", cfg.APIKey)
 	}
 	if cfg.SearchURL != "http://search.test/search" {
 		t.Fatalf("unexpected search url: %s", cfg.SearchURL)
@@ -202,8 +211,9 @@ func TestLoadExpandsEnvironmentVariablesInConfigValues(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, configFileName)
 	t.Setenv("QDRANT_API_KEY", "secret-token")
+	t.Setenv("SPARKLE_API_KEY", "server-secret")
 	t.Setenv("SEARCH_URL_OVERRIDE", "https://search.example.test/search")
-	content := []byte("search_url: ${SEARCH_URL_OVERRIDE}\nqdrant_enabled: true\nqdrant_api_key: ${QDRANT_API_KEY}\ncommands:\n  fix:\n    template: 'Token: ${QDRANT_API_KEY}'\n")
+	content := []byte("api_key: ${SPARKLE_API_KEY}\nsearch_url: ${SEARCH_URL_OVERRIDE}\nqdrant_enabled: true\nqdrant_api_key: ${QDRANT_API_KEY}\ncommands:\n  fix:\n    template: 'Token: ${QDRANT_API_KEY}'\n")
 	if err := os.WriteFile(path, content, 0o644); err != nil {
 		t.Fatalf(writeConfigErrFmt, err)
 	}
@@ -215,11 +225,79 @@ func TestLoadExpandsEnvironmentVariablesInConfigValues(t *testing.T) {
 	if cfg.SearchURL != "https://search.example.test/search" {
 		t.Fatalf("unexpected expanded search url: %s", cfg.SearchURL)
 	}
+	if cfg.APIKey != "server-secret" {
+		t.Fatalf("unexpected expanded api key: %q", cfg.APIKey)
+	}
 	if cfg.QdrantAPIKey != "secret-token" {
 		t.Fatalf("unexpected expanded qdrant api key: %s", cfg.QdrantAPIKey)
 	}
 	if cfg.Commands["fix"].Template != "Token: secret-token" {
 		t.Fatalf("unexpected expanded fix template: %s", cfg.Commands["fix"].Template)
+	}
+}
+
+func TestLoadProviderCatalog(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, configFileName)
+	t.Setenv("STRATA_BASE", "https://strata.example/v1")
+	t.Setenv("STRATA_KEY", "strata-secret")
+	content := []byte(`model: strata/gpt-4o-mini
+providers:
+  ollama:
+    base: http://localhost:11434
+    mode: ollama
+    models:
+      - gemma4b
+  strata:
+    base: ${STRATA_BASE}
+    mode: openai
+    api_key: ${STRATA_KEY}
+    label: Strata
+    models:
+      - gpt-4o-mini
+`)
+	if err := os.WriteFile(path, content, 0o644); err != nil {
+		t.Fatalf(writeConfigErrFmt, err)
+	}
+
+	cfg, _, err := Load(path)
+	if err != nil {
+		t.Fatalf(loadErrFmt, err)
+	}
+	if len(cfg.Providers) != 2 {
+		t.Fatalf("providers = %d, want 2", len(cfg.Providers))
+	}
+	strata := cfg.Providers["strata"]
+	if strata.Base != "https://strata.example/v1" || strata.APIKey != "strata-secret" {
+		t.Fatalf("unexpected strata config: %+v", strata)
+	}
+	if strata.Label != "Strata" || len(strata.Models) != 1 || strata.Models[0] != "gpt-4o-mini" {
+		t.Fatalf("unexpected strata metadata: %+v", strata)
+	}
+}
+
+func TestLoadRejectsUnknownProviderInModel(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, configFileName)
+	if err := os.WriteFile(path, []byte("model: missing/gemma4b\nproviders:\n  ollama:\n    base: http://localhost:11434\n"), 0o644); err != nil {
+		t.Fatalf(writeConfigErrFmt, err)
+	}
+	_, _, err := Load(path)
+	if err == nil || !strings.Contains(err.Error(), `unknown provider "missing"`) {
+		t.Fatalf("Load() error = %v, want unknown provider error", err)
+	}
+}
+
+func TestLoadRejectsInvalidProviderMode(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, configFileName)
+	content := []byte("providers:\n  strata:\n    base: https://strata.example/v1\n    mode: unsupported\n")
+	if err := os.WriteFile(path, content, 0o644); err != nil {
+		t.Fatalf(writeConfigErrFmt, err)
+	}
+	_, _, err := Load(path)
+	if err == nil || !strings.Contains(err.Error(), `provider "strata" mode must be ollama or openai`) {
+		t.Fatalf("Load() error = %v, want invalid provider mode error", err)
 	}
 }
 

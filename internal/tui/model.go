@@ -529,7 +529,7 @@ func newModelWithTracker(cfg config.Config, initialContext string, tracker profi
 	sidebar := viewport.New(0, 0)
 	sp := spinner.New()
 	sp.Spinner = spinner.Dot
-	client := ollama.NewClient(cfg.OllamaURL, cfg.Model)
+	client := newProviderClient(cfg)
 	searchBuilder := newSearchBuilder(cfg, client, tracker)
 
 	model := model{
@@ -562,13 +562,31 @@ func newModelWithTracker(cfg config.Config, initialContext string, tracker profi
 		slashAutocompleteIndex:  -1,
 		slashAutocompletePrefix: "",
 		chatModel:               strings.TrimSpace(cfg.Model),
-		modelsProvider:          models.NewOllamaProvider(client),
+		modelsProvider:          models.NewCatalogProvider(client),
 		modelsIndex:             -1,
 		themesIndex:             -1,
 	}
 	model.applyTheme(colors.name)
 	model.refreshViewport()
 	return model
+}
+
+func newProviderClient(cfg config.Config) *ollama.Client {
+	providers := make(map[string]ollama.ProviderConfig, len(cfg.Providers))
+	for name, provider := range cfg.Providers {
+		providers[name] = ollama.ProviderConfig{
+			Name:   name,
+			Label:  provider.Label,
+			Base:   provider.Base,
+			Mode:   provider.Mode,
+			APIKey: provider.APIKey,
+			Models: provider.Models,
+		}
+	}
+	if len(providers) == 0 {
+		return ollama.NewClient(cfg.OllamaURL, cfg.Model, cfg.APIKey)
+	}
+	return ollama.NewMultiClient(providers, cfg.Model)
 }
 
 func newSearchBuilder(cfg config.Config, client *ollama.Client, tracker profiler.Tracker) searchPromptBuilder {
@@ -606,8 +624,8 @@ func (m *model) rebuildSearchRuntime() {
 		m.feedbackStore = nil
 	}
 
-	m.client = ollama.NewClient(m.cfg.OllamaURL, m.cfg.Model)
-	m.modelsProvider = models.NewOllamaProvider(m.client)
+	m.client = newProviderClient(m.cfg)
+	m.modelsProvider = models.NewCatalogProvider(m.client)
 	if trimmed := strings.TrimSpace(m.chatModel); trimmed == "" {
 		m.chatModel = strings.TrimSpace(m.cfg.Model)
 	}
@@ -2509,7 +2527,9 @@ func (m *model) applyModelsFilter() {
 		needle := strings.ToLower(filter)
 		m.modelsFiltered = m.modelsFiltered[:0]
 		for _, candidate := range m.modelsItems {
-			if strings.Contains(strings.ToLower(candidate.Name), needle) {
+			if strings.Contains(strings.ToLower(candidate.Name), needle) ||
+				strings.Contains(strings.ToLower(candidate.Provider), needle) ||
+				strings.Contains(strings.ToLower(candidate.ProviderLabel), needle) {
 				m.modelsFiltered = append(m.modelsFiltered, candidate)
 			}
 		}
@@ -2530,8 +2550,12 @@ func (m *model) selectCurrentModel() {
 	if selected == "" {
 		return
 	}
-	m.chatModel = selected
-	m.setStatus(fmt.Sprintf(m.localizer.Get("status.model_selected"), selected))
+	if provider := strings.TrimSpace(m.modelsFiltered[m.modelsIndex].Provider); provider != "" {
+		m.chatModel = provider + "/" + selected
+	} else {
+		m.chatModel = selected
+	}
+	m.setStatus(fmt.Sprintf(m.localizer.Get("status.model_selected"), m.chatModel))
 	m.resetModelsPopup()
 	m.input.SetValue("")
 	m.input.Focus()

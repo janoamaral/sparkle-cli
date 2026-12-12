@@ -1098,14 +1098,26 @@ func (m model) renderModelsModal() string {
 	filterStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(m.colors.textMuted)).Background(bgColor).Italic(true)
 	emptyStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(faint)).Background(bgColor).Italic(true)
 	nameStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(m.colors.text)).Background(bgColor).Bold(true)
+	providerStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(faint)).Background(bgColor).Faint(true)
 	sizeStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(m.colors.textMuted)).Background(bgColor).Faint(true)
 	sepStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(m.colors.textMuted)).Background(bgColor)
 
+	maxProviderWidth := 0
 	maxNameWidth := 0
 	for _, model := range m.modelsFiltered {
+		provider := model.ProviderLabel
+		if provider == "" {
+			provider = model.Provider
+		}
+		if w := lipgloss.Width(provider); w > maxProviderWidth {
+			maxProviderWidth = w
+		}
 		if w := lipgloss.Width(model.Name); w > maxNameWidth {
 			maxNameWidth = w
 		}
+	}
+	if maxProviderWidth < 8 {
+		maxProviderWidth = 8
 	}
 	if maxNameWidth < 12 {
 		maxNameWidth = 12
@@ -1114,6 +1126,11 @@ func (m model) renderModelsModal() string {
 	rowPadded := make([]string, 0, len(m.modelsFiltered))
 	for i, model := range m.modelsFiltered {
 		selected := i == m.modelsIndex
+		provider := model.ProviderLabel
+		if provider == "" {
+			provider = model.Provider
+		}
+		providerCell := fmt.Sprintf("%-*s", maxProviderWidth, provider)
 		name := fmt.Sprintf("%-*s", maxNameWidth, model.Name)
 		separator := ""
 		sizeCell := ""
@@ -1122,11 +1139,12 @@ func (m model) renderModelsModal() string {
 			sizeCell = sizeStyle.Render(size)
 		}
 		if selected {
-			row := lipgloss.NewStyle().Foreground(lipgloss.Color(m.colors.text)).Background(lipgloss.Color(m.colors.bgRaised)).Bold(true).Render(name) +
+			selectedStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(m.colors.text)).Background(lipgloss.Color(m.colors.bgRaised)).Bold(true)
+			row := selectedStyle.Render(providerCell) + selectedStyle.Render("  "+name) +
 				lipgloss.NewStyle().Background(lipgloss.Color(m.colors.bgRaised)).Render(separator+sizeCell)
 			rowPadded = append(rowPadded, row)
 		} else {
-			rowPadded = append(rowPadded, nameStyle.Render(name)+separator+sizeCell)
+			rowPadded = append(rowPadded, providerStyle.Render(providerCell)+nameStyle.Render("  "+name)+separator+sizeCell)
 		}
 	}
 

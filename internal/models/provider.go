@@ -3,8 +3,10 @@ package models
 import "context"
 
 type Model struct {
-	Name string
-	Size string
+	Provider      string
+	ProviderLabel string
+	Name          string
+	Size          string
 }
 
 type Provider interface {
