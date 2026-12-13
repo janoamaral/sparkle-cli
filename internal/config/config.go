@@ -1,10 +1,12 @@
 package config
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -41,6 +43,38 @@ var defaultCommands = map[string]SlashCommand{
 	"generate-code": {Template: "Genera el comando de shell correspondiente a esta descripcion. Devuelve solo el comando, sin explicacion ni markdown: {{.Input}}", Desc: "Genera comandos desde descripción"},
 	"search":        {Template: "{{.Input}}", Kind: "search", Desc: "Busca y resume información web"},
 	"config":        {Template: "{{.Input}}", Kind: "config", Desc: "Abre editor de configuración"},
+}
+
+var builtinThemes = map[string]Theme{
+	"default": {
+		BGBase: "#181818", BGRaised: "#262626", Border: "#343434", Text: "#e7e7e7", TextMuted: "#9a9a9a", TextSubtle: "#7e7e7e", Status: "#b3b3b3", Accent: "#81a1c1", AccentSoft: "#88c0d0", Success: "#8fbcbb", Error: "#bf616a",
+	},
+	"tokyonight-night": {
+		BGBase: "#1a1b26", BGRaised: "#24283b", Border: "#3b4261", Text: "#c0caf5", TextMuted: "#a9b1d6", TextSubtle: "#565f89", Status: "#737aa2", Accent: "#7aa2f7", AccentSoft: "#7dcfff", Success: "#9ece6a", Error: "#f7768e",
+	},
+	"tokyonight-moon": {
+		BGBase: "#222436", BGRaised: "#2f334d", Border: "#3b4261", Text: "#c8d3f5", TextMuted: "#a9b8e8", TextSubtle: "#636da6", Status: "#828bb8", Accent: "#82aaff", AccentSoft: "#86e1fc", Success: "#c3e88d", Error: "#ff757f",
+	},
+	"tokyonight-storm": {
+		BGBase: "#24283b", BGRaised: "#292e42", Border: "#3b4261", Text: "#c0caf5", TextMuted: "#a9b1d6", TextSubtle: "#565f89", Status: "#737aa2", Accent: "#7aa2f7", AccentSoft: "#7dcfff", Success: "#9ece6a", Error: "#f7768e",
+	},
+	"tokyonight-day": {
+		BGBase: "#e1e2e7", BGRaised: "#d5d6db", Border: "#b4b5b9", Text: "#3760bf", TextMuted: "#6172b0", TextSubtle: "#8990b3", Status: "#4c505e", Accent: "#2e7de9", AccentSoft: "#007197", Success: "#587539", Error: "#f52a65",
+	},
+}
+
+var hexColor = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+
+func BuiltinThemes() map[string]Theme {
+	return cloneThemes(builtinThemes)
+}
+
+func cloneThemes(themes map[string]Theme) map[string]Theme {
+	cloned := make(map[string]Theme, len(themes))
+	for name, theme := range themes {
+		cloned[name] = theme
+	}
+	return cloned
 }
 
 var editorAliases = map[string]string{
@@ -107,6 +141,10 @@ func Load(explicitPath string) (Config, string, error) {
 	if err := v.Unmarshal(&cfg); err != nil {
 		return Config{}, "", fmt.Errorf("decode config %s: %w", configPath, err)
 	}
+	cfg.Themes = BuiltinThemes()
+	if err := loadCustomThemes(filepath.Join(filepath.Dir(configPath), "themes"), cfg.Themes); err != nil {
+		return Config{}, "", err
+	}
 	cfg.SlashCommandsFile = os.ExpandEnv(cfg.SlashCommandsFile)
 	cfg.SlashCommandsDir = os.ExpandEnv(cfg.SlashCommandsDir)
 	if fileCommands, err := loadSlashCommandsFile(configPath, cfg.SlashCommandsFile); err != nil {
@@ -128,6 +166,7 @@ func Load(explicitPath string) (Config, string, error) {
 		configValueIsSet(v, "llm_resolve_timeout", "SPARKLE_LLM_RESOLVE_TIMEOUT"),
 		configValueIsSet(v, "llm_timeout", "SPARKLE_LLM_TIMEOUT"),
 	)
+	applyProviderDefaults(&cfg)
 	if err := validate(cfg); err != nil {
 		return Config{}, "", err
 	}
@@ -141,6 +180,7 @@ func expandEnvValues(cfg *Config) {
 	}
 
 	cfg.OllamaURL = os.ExpandEnv(cfg.OllamaURL)
+	cfg.APIKey = os.ExpandEnv(cfg.APIKey)
 	cfg.SearchURL = os.ExpandEnv(cfg.SearchURL)
 	cfg.SearchEmbeddingModel = os.ExpandEnv(cfg.SearchEmbeddingModel)
 	cfg.SearchQueryModel = os.ExpandEnv(cfg.SearchQueryModel)
@@ -153,6 +193,16 @@ func expandEnvValues(cfg *Config) {
 	cfg.Editor = os.ExpandEnv(cfg.Editor)
 	cfg.SlashCommandsFile = os.ExpandEnv(cfg.SlashCommandsFile)
 	cfg.SlashCommandsDir = os.ExpandEnv(cfg.SlashCommandsDir)
+	for name, provider := range cfg.Providers {
+		provider.Base = os.ExpandEnv(provider.Base)
+		provider.Mode = os.ExpandEnv(provider.Mode)
+		provider.APIKey = os.ExpandEnv(provider.APIKey)
+		provider.Label = os.ExpandEnv(provider.Label)
+		for index, model := range provider.Models {
+			provider.Models[index] = os.ExpandEnv(model)
+		}
+		cfg.Providers[name] = provider
+	}
 
 	if len(cfg.Commands) == 0 {
 		return
@@ -257,6 +307,40 @@ func applyCommandDefaults(cfg *Config) {
 	if normalizedEditor, err := NormalizeEditor(cfg.Editor); err == nil {
 		cfg.Editor = normalizedEditor
 	}
+}
+
+func applyProviderDefaults(cfg *Config) {
+	if cfg == nil {
+		return
+	}
+	if len(cfg.Providers) == 0 {
+		cfg.Providers = map[string]ProviderConfig{
+			"ollama": {
+				Base:   cfg.OllamaURL,
+				Mode:   "ollama",
+				APIKey: cfg.APIKey,
+				Models: []string{cfg.Model},
+			},
+		}
+		return
+	}
+	for name, provider := range cfg.Providers {
+		if strings.TrimSpace(provider.Mode) == "" {
+			provider.Mode = "ollama"
+		}
+		if strings.TrimSpace(provider.Label) == "" {
+			provider.Label = providerLabel(name)
+		}
+		cfg.Providers[name] = provider
+	}
+}
+
+func providerLabel(name string) string {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return ""
+	}
+	return strings.ToUpper(trimmed[:1]) + trimmed[1:]
 }
 
 func applyTimeoutDefaults(cfg *Config, timeoutSet bool, searchTimeoutSet bool, llmResolveTimeoutSet bool, llmTimeoutSet bool) {
@@ -406,8 +490,14 @@ func validate(cfg Config) error {
 	if err := validateQdrantConfig(cfg); err != nil {
 		return err
 	}
+	if err := validateProviders(cfg); err != nil {
+		return err
+	}
 	if _, err := NormalizeEditor(cfg.Editor); err != nil {
 		return err
+	}
+	if _, ok := cfg.Themes[strings.ToLower(strings.TrimSpace(cfg.Theme))]; !ok {
+		return fmt.Errorf("config: unknown theme %q", cfg.Theme)
 	}
 
 	invalid := make([]string, 0)
@@ -422,6 +512,103 @@ func validate(cfg Config) error {
 	}
 
 	return nil
+}
+
+func validateProviders(cfg Config) error {
+	for name, provider := range cfg.Providers {
+		if strings.TrimSpace(name) == "" {
+			return errors.New("config: provider name is required")
+		}
+		mode := strings.ToLower(strings.TrimSpace(provider.Mode))
+		if mode != "ollama" && mode != "openai" {
+			return fmt.Errorf("config: provider %q mode must be ollama or openai", name)
+		}
+		if strings.TrimSpace(provider.Base) == "" {
+			return fmt.Errorf("config: provider %q base is required", name)
+		}
+		for _, model := range provider.Models {
+			if strings.TrimSpace(model) == "" {
+				return fmt.Errorf("config: provider %q contains an empty model", name)
+			}
+		}
+	}
+	if provider, model, ok := splitProviderModel(cfg.Model); ok {
+		if _, exists := cfg.Providers[provider]; !exists {
+			return fmt.Errorf("config: model %q references unknown provider %q", cfg.Model, provider)
+		}
+		if strings.TrimSpace(model) == "" {
+			return fmt.Errorf("config: model %q has an empty model name", cfg.Model)
+		}
+	}
+	return nil
+}
+
+func splitProviderModel(value string) (string, string, bool) {
+	parts := strings.SplitN(strings.TrimSpace(value), "/", 2)
+	if len(parts) != 2 {
+		return "", "", false
+	}
+	return strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1]), true
+}
+
+func loadCustomThemes(dirPath string, themes map[string]Theme) error {
+	entries, err := os.ReadDir(dirPath)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read themes directory %s: %w", dirPath, err)
+	}
+
+	origins := make(map[string]string, len(themes))
+	for name := range themes {
+		origins[name] = "built-in theme"
+	}
+	for _, entry := range entries {
+		ext := strings.ToLower(filepath.Ext(entry.Name()))
+		if entry.IsDir() || (ext != ".yml" && ext != ".yaml") {
+			continue
+		}
+		path := filepath.Join(dirPath, entry.Name())
+		name := strings.ToLower(strings.TrimSpace(strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name()))))
+		if name == "" {
+			return fmt.Errorf("theme %s: empty identifier", path)
+		}
+		if origin, exists := origins[name]; exists {
+			return fmt.Errorf("theme %s: duplicate identifier %q (already defined by %s)", path, name, origin)
+		}
+		theme, err := loadTheme(path)
+		if err != nil {
+			return err
+		}
+		themes[name] = theme
+		origins[name] = path
+	}
+	return nil
+}
+
+func loadTheme(path string) (Theme, error) {
+	contents, err := os.ReadFile(path)
+	if err != nil {
+		return Theme{}, fmt.Errorf("read theme %s: %w", path, err)
+	}
+	var theme Theme
+	decoder := yaml.NewDecoder(bytes.NewReader(contents))
+	decoder.KnownFields(true)
+	if err := decoder.Decode(&theme); err != nil {
+		return Theme{}, fmt.Errorf("decode theme %s: %w", path, err)
+	}
+	fields := map[string]string{
+		"bg_base": theme.BGBase, "bg_raised": theme.BGRaised, "border": theme.Border, "text": theme.Text,
+		"text_muted": theme.TextMuted, "text_subtle": theme.TextSubtle, "status": theme.Status, "accent": theme.Accent,
+		"accent_soft": theme.AccentSoft, "success": theme.Success, "error": theme.Error,
+	}
+	for _, name := range []string{"bg_base", "bg_raised", "border", "text", "text_muted", "text_subtle", "status", "accent", "accent_soft", "success", "error"} {
+		if !hexColor.MatchString(fields[name]) {
+			return Theme{}, fmt.Errorf("theme %s: %s must be a #RRGGBB color", path, name)
+		}
+	}
+	return theme, nil
 }
 
 type slashCommandFileEntry struct {

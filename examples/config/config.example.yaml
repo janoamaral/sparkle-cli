@@ -1,8 +1,19 @@
-ollama_url: http://localhost:11434
+model: ollama/gemma4
+providers:
+  ollama:
+    mode: ollama
+    base: http://localhost:11434
+    models:
+      - gemma4
+  strata:
+    mode: openai
+    base: https://strata.example/v1
+    api_key: ${STRATA_API_KEY}
+    models:
+      - gpt-4o-mini
 search_url: http://localhost:8080/search
 search_embedding_model: nomic-embed-text
 search_query_model: gemma3:270m
-model: gemma4
 system_prompt: |
   You are a terminal expert. Produce concise, correct shell guidance and prefer returning a single command when the user is asking for one.
 timeout: 30
@@ -21,6 +32,7 @@ qdrant_pool_size: 3
 logs: false
 profiler: false
 editor: neovim
+theme: default
 slash_commands_file: ./slash-commands.yaml
 slash_commands_dir: ./slash-commands
 commands:

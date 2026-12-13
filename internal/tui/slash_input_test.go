@@ -17,6 +17,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/logico/sparkle-cli/internal/config"
 	"github.com/logico/sparkle-cli/internal/i18n"
+	"github.com/logico/sparkle-cli/internal/models"
 	"github.com/logico/sparkle-cli/internal/ollama"
 	"github.com/logico/sparkle-cli/internal/search"
 	"github.com/logico/sparkle-cli/internal/slash"
@@ -105,7 +106,7 @@ func TestSlashCommandSuggestionsSorted(t *testing.T) {
 	}
 
 	got := slashCommandSuggestions(commands)
-	want := []string{"/explain ", "/fix ", "/generate-code ", "/help "}
+	want := []string{"/explain ", "/fix ", "/generate-code ", "/help ", "/models ", "/themes "}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("slashCommandSuggestions() = %v, want %v", got, want)
 	}
@@ -2465,4 +2466,151 @@ func TestHandleStreamErrShowsCanceledOnlyForUserCancellation(t *testing.T) {
 	if len(m.blocks) == 0 || m.blocks[len(m.blocks)-1].raw != "Peticion cancelada" {
 		t.Fatalf("last error block = %#v, want explicit user cancellation", m.blocks)
 	}
+}
+
+type fakeModelsProvider struct {
+	models []models.Model
+	err    error
+}
+
+func (f *fakeModelsProvider) Name() string { return "fake" }
+func (f *fakeModelsProvider) ListModels(_ context.Context) ([]models.Model, error) {
+	return f.models, f.err
+}
+
+func TestOpenModelsPopupFetchesAndSelectUpdatesChatModel(t *testing.T) {
+	m := newModel(config.Config{Model: "gemma4"}, "")
+	m.modelsProvider = &fakeModelsProvider{models: []models.Model{
+		{Name: "llama3:latest", Size: "4.0 GB"},
+		{Name: "qwen2.5"},
+	}}
+
+	cmd := m.openModelsPopup()
+	if !m.modelsOpen || !m.modelsLoading {
+		t.Fatalf("popup state = open=%v loading=%v, want open+loading", m.modelsOpen, m.modelsLoading)
+	}
+	if cmd == nil {
+		t.Fatal("openModelsPopup() returned nil cmd")
+	}
+
+	msg := executeCmd(t, cmd)
+	loaded, ok := msg.(modelsLoadedMsg)
+	if !ok {
+		t.Fatalf("cmd msg = %T, want modelsLoadedMsg", msg)
+	}
+	if len(loaded.models) != 2 || loaded.models[0].Name != "llama3:latest" {
+		t.Fatalf("loaded models = %+v", loaded.models)
+	}
+
+	m.handleModelsLoaded(loaded)
+	if m.modelsLoading {
+		t.Fatal("modelsLoading = true, want false after load")
+	}
+	if len(m.modelsFiltered) != 2 || m.modelsIndex != 0 {
+		t.Fatalf("filtered = %+v index = %d", m.modelsFiltered, m.modelsIndex)
+	}
+
+	m.selectCurrentModel()
+	if m.chatModel != "llama3:latest" {
+		t.Fatalf("chatModel = %q, want llama3:latest", m.chatModel)
+	}
+	if m.modelsOpen {
+		t.Fatal("popup should close after selection")
+	}
+}
+
+func TestApplyModelsFilterNarrowsByName(t *testing.T) {
+	m := newModel(config.Config{Model: "gemma4"}, "")
+	m.modelsItems = []models.Model{
+		{Name: "llama3:latest"},
+		{Name: "qwen2.5"},
+		{Name: "qwen2.5-coder"},
+	}
+	m.modelsFilter = "qwen"
+	m.applyModelsFilter()
+	if len(m.modelsFiltered) != 2 {
+		t.Fatalf("filtered = %v, want 2 qwen models", m.modelsFiltered)
+	}
+	if m.modelsIndex != 0 {
+		t.Fatalf("index = %d, want 0 after filter", m.modelsIndex)
+	}
+}
+
+func TestApplyModelsFilterAndSelectKeepsProvider(t *testing.T) {
+	m := newModel(config.Config{Model: "ollama/gemma4"}, "")
+	m.modelsItems = []models.Model{
+		{Provider: "ollama", ProviderLabel: "Ollama", Name: "gemma4"},
+		{Provider: "strata", ProviderLabel: "Strata", Name: "gpt-4o-mini"},
+	}
+	m.modelsFilter = "strata"
+	m.applyModelsFilter()
+	if len(m.modelsFiltered) != 1 || m.modelsFiltered[0].Name != "gpt-4o-mini" {
+		t.Fatalf("filtered = %+v, want Strata model", m.modelsFiltered)
+	}
+	m.modelsIndex = 0
+	m.selectCurrentModel()
+	if m.chatModel != "strata/gpt-4o-mini" {
+		t.Fatalf("chatModel = %q, want strata/gpt-4o-mini", m.chatModel)
+	}
+}
+
+func TestThemesPopupFiltersSelectsCancelsAndPreservesConversation(t *testing.T) {
+	themes := config.BuiltinThemes()
+	themes["custom"] = config.Theme{
+		BGBase: "#000000", BGRaised: "#111111", Border: "#222222", Text: "#eeeeee", TextMuted: "#bbbbbb", TextSubtle: "#888888", Status: "#aaaaaa", Accent: "#3366ff", AccentSoft: "#33aaff", Success: "#33cc66", Error: "#ff3366",
+	}
+	m := newModel(config.Config{Theme: "default", Themes: themes}, "")
+	m.appendBlock("user", "keep this")
+
+	handled, cmd := m.handleBuiltInSlash("/themes")
+	if !handled || cmd != nil || !m.themesOpen {
+		t.Fatalf("/themes = handled=%v cmd=%v open=%v", handled, cmd, m.themesOpen)
+	}
+	if len(m.themesItems) != 6 || !strings.Contains(m.renderThemesModal(), "custom") {
+		t.Fatalf("themes = %v, want built-ins and custom", m.themesItems)
+	}
+	_, _ = m.handleThemesKey(tea.KeyMsg{Type: tea.KeyDown})
+	if m.themesIndex != 1 {
+		t.Fatalf("down index = %d, want 1", m.themesIndex)
+	}
+	_, _ = m.handleThemesKey(tea.KeyMsg{Type: tea.KeyUp})
+	if m.themesIndex != 0 {
+		t.Fatalf("up index = %d, want 0", m.themesIndex)
+	}
+
+	m.themesFilter = "moon"
+	m.applyThemesFilter()
+	if !reflect.DeepEqual(m.themesFiltered, []string{"tokyonight-moon"}) {
+		t.Fatalf("filtered themes = %v", m.themesFiltered)
+	}
+	m.selectCurrentTheme()
+	if m.themesOpen || m.colors.name != "tokyonight-moon" {
+		t.Fatalf("selection = open=%v theme=%q", m.themesOpen, m.colors.name)
+	}
+	if len(m.blocks) != 1 || m.blocks[0].raw != "keep this" || m.blocks[0].rendered == "" {
+		t.Fatalf("conversation changed after theme selection: %+v", m.blocks)
+	}
+
+	m.openThemesPopup()
+	m.themesFilter = "missing"
+	m.applyThemesFilter()
+	m.selectCurrentTheme()
+	if !m.themesOpen || m.colors.name != "tokyonight-moon" {
+		t.Fatalf("empty selection = open=%v theme=%q", m.themesOpen, m.colors.name)
+	}
+	if handled, _ := m.handleThemesKey(tea.KeyMsg{Type: tea.KeyEsc}); !handled || m.themesOpen {
+		t.Fatalf("escape = handled=%v open=%v", handled, m.themesOpen)
+	}
+}
+
+func executeCmd(t *testing.T, cmd tea.Cmd) tea.Msg {
+	t.Helper()
+	if cmd == nil {
+		t.Fatal("cmd is nil")
+	}
+	msg := cmd()
+	if msg == nil {
+		t.Fatal("cmd() returned nil msg")
+	}
+	return msg
 }

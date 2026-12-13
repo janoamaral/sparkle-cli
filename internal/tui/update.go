@@ -4,14 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/atotto/clipboard"
 	"github.com/charmbracelet/bubbles/spinner"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/logico/sparkle-cli/internal/feedback"
+	"github.com/logico/sparkle-cli/internal/models"
 	"github.com/logico/sparkle-cli/internal/ollama"
 	"github.com/logico/sparkle-cli/internal/search"
 )
@@ -42,6 +45,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.handleStreamDone()
 	case streamErrMsg:
 		m.handleStreamErr(msg)
+	case modelsLoadedMsg:
+		m.handleModelsLoaded(msg)
 	case cachePersistProgressMsg:
 		return m, m.handleCachePersistProgress(msg)
 	case cachePersistDoneMsg:
@@ -136,6 +141,15 @@ func (m *model) handleKeyMsg(msg tea.KeyMsg) (bool, tea.Cmd) {
 		return true, cmd
 	}
 
+	if m.modelsOpen {
+		if handled, cmd := m.handleModelsKey(msg); handled {
+			return true, cmd
+		}
+	}
+	if m.themesOpen {
+		return m.handleThemesKey(msg)
+	}
+
 	if handled, cmd := m.handleExitKey(msg); handled {
 		return true, cmd
 	}
@@ -210,6 +224,104 @@ func (m *model) handleHelpModalKey(msg tea.KeyMsg) (bool, tea.Cmd) {
 	default:
 		return true, nil
 	}
+}
+
+func (m *model) handleModelsKey(msg tea.KeyMsg) (bool, tea.Cmd) {
+	switch msg.String() {
+	case "esc", "ctrl+c":
+		m.closeModelsPopup()
+		return true, nil
+	case "up":
+		if len(m.modelsFiltered) == 0 {
+			return true, nil
+		}
+		m.modelsIndex--
+		if m.modelsIndex < 0 {
+			m.modelsIndex = len(m.modelsFiltered) - 1
+		}
+		return true, nil
+	case "down":
+		if len(m.modelsFiltered) == 0 {
+			return true, nil
+		}
+		m.modelsIndex++
+		if m.modelsIndex >= len(m.modelsFiltered) {
+			m.modelsIndex = 0
+		}
+		return true, nil
+	case "enter":
+		m.selectCurrentModel()
+		return true, nil
+	case "backspace":
+		if filter := m.modelsFilter; filter != "" {
+			m.modelsFilter = strings.TrimRight(filter, string(filter[len(filter)-1]))
+			if m.modelsFilter == "" {
+				m.modelsFilter = ""
+			}
+			m.applyModelsFilter()
+		}
+		return true, nil
+	}
+
+	if m.modelsLoading {
+		return true, nil
+	}
+
+	runes := msg.Runes
+	if len(runes) == 1 && unicode.IsPrint(runes[0]) {
+		m.modelsFilter += string(runes)
+		m.applyModelsFilter()
+		return true, nil
+	}
+
+	return true, nil
+}
+
+func (m *model) handleModelsLoaded(msg modelsLoadedMsg) {
+	m.modelsLoading = false
+	if msg.err != nil {
+		m.modelsItems = nil
+		m.modelsFiltered = nil
+		m.modelsIndex = -1
+		m.modelsLoadErr = m.formatRequestError(msg.err)
+		m.setStatus(m.modelsLoadErr)
+		return
+	}
+	m.modelsItems = append([]models.Model(nil), msg.models...)
+	sort.Slice(m.modelsItems, func(i, j int) bool {
+		return strings.ToLower(m.modelsItems[i].Name) < strings.ToLower(m.modelsItems[j].Name)
+	})
+	m.applyModelsFilter()
+	m.setStatus(m.localizer.Get("status.models_loaded"))
+}
+
+func (m *model) handleThemesKey(msg tea.KeyMsg) (bool, tea.Cmd) {
+	switch msg.String() {
+	case "esc", "ctrl+c":
+		m.closeThemesPopup()
+	case "up":
+		if len(m.themesFiltered) > 0 {
+			m.themesIndex = (m.themesIndex - 1 + len(m.themesFiltered)) % len(m.themesFiltered)
+		}
+	case "down":
+		if len(m.themesFiltered) > 0 {
+			m.themesIndex = (m.themesIndex + 1) % len(m.themesFiltered)
+		}
+	case "enter":
+		m.selectCurrentTheme()
+	case "backspace":
+		runes := []rune(m.themesFilter)
+		if len(runes) > 0 {
+			m.themesFilter = string(runes[:len(runes)-1])
+			m.applyThemesFilter()
+		}
+	default:
+		if len(msg.Runes) == 1 && unicode.IsPrint(msg.Runes[0]) {
+			m.themesFilter += string(msg.Runes[0])
+			m.applyThemesFilter()
+		}
+	}
+	return true, nil
 }
 
 func (m *model) handleSlashAutocompleteKey(msg tea.KeyMsg) (bool, tea.Cmd) {
@@ -698,8 +810,8 @@ func (m *model) updateComponents(msg tea.Msg) []tea.Cmd {
 	cmds := make([]tea.Cmd, 0, 3)
 	if !m.requesting {
 		if !m.sourceBusy {
-			if m.helpModalOpen {
-				// Keep input and cursor frozen while help modal is open.
+			if m.helpModalOpen || m.modelsOpen || m.themesOpen {
+				// Keep input and cursor frozen while modal is open.
 			} else if m.state == stateSourceView && m.sourceSearchModalOpen {
 				var cmd tea.Cmd
 				m.sourceSearchInput, cmd = m.sourceSearchInput.Update(msg)
@@ -717,7 +829,7 @@ func (m *model) updateComponents(msg tea.Msg) []tea.Cmd {
 	forwardToViewport := true
 	if keyMsg, ok := msg.(tea.KeyMsg); ok {
 		forwardToViewport = keyMsg.String() == "up" || keyMsg.String() == "down"
-		if m.helpModalOpen || (m.state == stateSourceView && m.sourceSearchModalOpen) {
+		if m.helpModalOpen || m.modelsOpen || m.themesOpen || (m.state == stateSourceView && m.sourceSearchModalOpen) {
 			forwardToViewport = false
 		}
 	}

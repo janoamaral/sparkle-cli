@@ -39,6 +39,12 @@ func (m model) View() string {
 	if m.helpModalOpen {
 		view = renderCenteredOverlay(view, m.renderHelpModal())
 	}
+	if m.modelsOpen {
+		view = renderCenteredOverlay(view, m.renderModelsModal())
+	}
+	if m.themesOpen {
+		view = renderCenteredOverlay(view, m.renderThemesModal())
+	}
 
 	if m.width > 0 && m.height > 0 {
 		view = lipgloss.Place(
@@ -167,7 +173,7 @@ func (m model) renderStatusLine() string {
 		prefix = stripANSISequences(m.spinner.View())
 	}
 
-	spinnerStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#3fa266")).Background(lipgloss.Color(m.colors.bgBase))
+	spinnerStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(m.colors.success)).Background(lipgloss.Color(m.colors.bgBase))
 	statusStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(m.colors.status)).Background(lipgloss.Color(m.colors.bgBase))
 	spaceStyle := lipgloss.NewStyle().Background(lipgloss.Color(m.colors.bgBase))
 	left := ""
@@ -407,10 +413,15 @@ func (m model) currentSuggestion() []rune {
 
 func (m model) renderModeIndicator() string {
 	label := m.styles.modeIndicator.Render(m.modeLabel())
+	modelLabel := strings.TrimSuffix(m.chatModelLabel(), ":latest")
+	modelSegment := ""
+	if strings.TrimSpace(modelLabel) != "" {
+		modelSegment = lipgloss.NewStyle().Foreground(lipgloss.Color(m.colors.text)).Background(lipgloss.Color(m.colors.bgRaised)).Inline(true).Render(" · " + modelLabel)
+	}
 	modeHint := m.input.CompletionStyle.Inline(true).Render(m.localizer.Get("mode.indicator"))
 	helpHint := m.input.CompletionStyle.Inline(true).Render(m.localizer.Get("mode.help_indicator"))
 
-	left := label + modeHint
+	left := label + modeHint + modelSegment
 	width := m.inputContentWidth()
 	if width <= 0 {
 		return left + "  " + helpHint
@@ -838,8 +849,13 @@ func (m model) renderSlashAutocomplete() string {
 }
 
 func (m model) slashCommandDescription(command string) string {
-	if strings.EqualFold(strings.TrimSpace(command), strings.TrimPrefix(slashCommandHelp, "/")) {
+	switch strings.ToLower(strings.TrimSpace(command)) {
+	case strings.TrimPrefix(slashCommandHelp, "/"):
 		return m.localizer.Get("help.slash.help")
+	case strings.TrimPrefix(slashCommandModels, "/"):
+		return m.localizer.Get("help.slash.models")
+	case strings.TrimPrefix(slashCommandThemes, "/"):
+		return m.localizer.Get("help.slash.themes")
 	}
 	cmd, ok := m.cfg.Commands[command]
 	if !ok {
@@ -862,7 +878,7 @@ func (m model) helpModalScrollLimit() int {
 }
 
 func (m model) helpModalContentLines() []string {
-	const modalBackground = "#181818"
+	modalBackground := m.colors.bgBase
 	titleText := m.localizer.Get("help.modal.title")
 	escText := m.localizer.Get("help.modal.esc")
 
@@ -892,8 +908,10 @@ func (m model) helpModalContentLines() []string {
 		{key: "Up/Down", desc: m.localizer.Get("help.shortcut.up_down")},
 	}
 
-	slashRows := make([]helpRow, 0, len(m.cfg.Commands)+1)
+	slashRows := make([]helpRow, 0, len(m.cfg.Commands)+3)
 	slashRows = append(slashRows, helpRow{key: slashCommandHelp, desc: m.localizer.Get("help.slash.help")})
+	slashRows = append(slashRows, helpRow{key: slashCommandModels, desc: m.localizer.Get("help.slash.models")})
+	slashRows = append(slashRows, helpRow{key: slashCommandThemes, desc: m.localizer.Get("help.slash.themes")})
 
 	names := make([]string, 0, len(m.cfg.Commands))
 	for name := range m.cfg.Commands {
@@ -973,7 +991,7 @@ func (m model) helpModalContentLines() []string {
 }
 
 func (m model) renderHelpModal() string {
-	const modalBackground = "#181818"
+	modalBackground := m.colors.bgBase
 
 	lines := m.helpModalContentLines()
 	if len(lines) == 0 {
@@ -1058,4 +1076,196 @@ func (m model) renderHelpModal() string {
 		Padding(0, 1)
 
 	return style.Render(body)
+}
+
+func (m model) renderModelsModal() string {
+	modalBackground := m.colors.bgBase
+	faint := m.colors.textSubtle
+
+	bgColor := lipgloss.Color(modalBackground)
+
+	title := m.localizer.Get("models.modal.title")
+	subtitle := ""
+	if m.modelsProvider != nil {
+		subtitle = strings.TrimSpace(m.modelsProvider.Name())
+	}
+	headerText := title
+	if subtitle != "" {
+		headerText = fmt.Sprintf("%s · %s", title, subtitle)
+	}
+
+	headerStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(m.colors.accent)).Background(bgColor).Bold(true)
+	filterStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(m.colors.textMuted)).Background(bgColor).Italic(true)
+	emptyStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(faint)).Background(bgColor).Italic(true)
+	nameStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(m.colors.text)).Background(bgColor).Bold(true)
+	providerStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(faint)).Background(bgColor).Faint(true)
+	sizeStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(m.colors.textMuted)).Background(bgColor).Faint(true)
+	sepStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(m.colors.textMuted)).Background(bgColor)
+
+	maxProviderWidth := 0
+	maxNameWidth := 0
+	for _, model := range m.modelsFiltered {
+		provider := model.ProviderLabel
+		if provider == "" {
+			provider = model.Provider
+		}
+		if w := lipgloss.Width(provider); w > maxProviderWidth {
+			maxProviderWidth = w
+		}
+		if w := lipgloss.Width(model.Name); w > maxNameWidth {
+			maxNameWidth = w
+		}
+	}
+	if maxProviderWidth < 8 {
+		maxProviderWidth = 8
+	}
+	if maxNameWidth < 12 {
+		maxNameWidth = 12
+	}
+
+	rowPadded := make([]string, 0, len(m.modelsFiltered))
+	for i, model := range m.modelsFiltered {
+		selected := i == m.modelsIndex
+		provider := model.ProviderLabel
+		if provider == "" {
+			provider = model.Provider
+		}
+		providerCell := fmt.Sprintf("%-*s", maxProviderWidth, provider)
+		name := fmt.Sprintf("%-*s", maxNameWidth, model.Name)
+		separator := ""
+		sizeCell := ""
+		if size := strings.TrimSpace(model.Size); size != "" {
+			separator = sepStyle.Render("  ")
+			sizeCell = sizeStyle.Render(size)
+		}
+		if selected {
+			selectedStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(m.colors.text)).Background(lipgloss.Color(m.colors.bgRaised)).Bold(true)
+			row := selectedStyle.Render(providerCell) + selectedStyle.Render("  "+name) +
+				lipgloss.NewStyle().Background(lipgloss.Color(m.colors.bgRaised)).Render(separator+sizeCell)
+			rowPadded = append(rowPadded, row)
+		} else {
+			rowPadded = append(rowPadded, providerStyle.Render(providerCell)+nameStyle.Render("  "+name)+separator+sizeCell)
+		}
+	}
+
+	contentLines := make([]string, 0, len(rowPadded)+3)
+	contentLines = append(contentLines, headerStyle.Render(headerText))
+	filter := strings.TrimSpace(m.modelsFilter)
+	if filter != "" {
+		contentLines = append(contentLines, filterStyle.Render(fmt.Sprintf(m.localizer.Get("models.modal.filter"), filter)))
+	} else {
+		contentLines = append(contentLines, filterStyle.Render(m.localizer.Get("models.modal.hint")))
+	}
+
+	maxVisibleRows := 16
+	scroll := 0
+	if len(rowPadded) > maxVisibleRows {
+		scroll = m.modelsIndex - maxVisibleRows/2
+		if scroll < 0 {
+			scroll = 0
+		}
+		if scroll+maxVisibleRows > len(rowPadded) {
+			scroll = len(rowPadded) - maxVisibleRows
+			if scroll < 0 {
+				scroll = 0
+			}
+		}
+	}
+
+	switch {
+	case m.modelsLoading:
+		contentLines = append(contentLines, emptyStyle.Render(m.localizer.Get("status.models_loading")))
+	case m.modelsLoadErr != "":
+		contentLines = append(contentLines, lipgloss.NewStyle().Foreground(lipgloss.Color(m.colors.error)).Background(bgColor).Render(m.modelsLoadErr))
+	case len(rowPadded) == 0:
+		contentLines = append(contentLines, emptyStyle.Render(m.localizer.Get("models.modal.empty")))
+	default:
+		end := scroll + maxVisibleRows
+		if end > len(rowPadded) {
+			end = len(rowPadded)
+		}
+		visible := rowPadded[scroll:end]
+		if scroll > 0 {
+			contentLines = append(contentLines, emptyStyle.Render("↑"))
+		}
+		contentLines = append(contentLines, visible...)
+		if end < len(rowPadded) {
+			contentLines = append(contentLines, emptyStyle.Render("↓"))
+		}
+	}
+
+	modalWidth := 0
+	for _, line := range contentLines {
+		if w := lipgloss.Width(line); w > modalWidth {
+			modalWidth = w
+		}
+	}
+	padToWidth := func(line string) string {
+		fill := modalWidth - lipgloss.Width(line)
+		if fill <= 0 {
+			return line
+		}
+		return line + lipgloss.NewStyle().Background(bgColor).Render(strings.Repeat(" ", fill))
+	}
+	padded := make([]string, 0, len(contentLines))
+	for _, line := range contentLines {
+		padded = append(padded, padToWidth(line))
+	}
+	body := strings.Join(padded, "\n")
+
+	style := lipgloss.NewStyle().
+		BorderStyle(lipgloss.RoundedBorder()).
+		BorderForeground(lipgloss.Color(m.colors.accent)).
+		Background(bgColor).
+		Padding(0, 1)
+
+	return style.Render(body)
+}
+
+func (m model) renderThemesModal() string {
+	bgColor := lipgloss.Color(m.colors.bgBase)
+	headerStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(m.colors.accent)).Background(bgColor).Bold(true)
+	filterStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(m.colors.textMuted)).Background(bgColor).Italic(true)
+	emptyStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(m.colors.textSubtle)).Background(bgColor).Italic(true)
+	nameStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(m.colors.text)).Background(bgColor)
+	selectedStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(m.colors.text)).Background(lipgloss.Color(m.colors.bgRaised)).Bold(true)
+
+	lines := []string{headerStyle.Render(m.localizer.Get("themes.modal.title"))}
+	if filter := strings.TrimSpace(m.themesFilter); filter != "" {
+		lines = append(lines, filterStyle.Render(fmt.Sprintf(m.localizer.Get("themes.modal.filter"), filter)))
+	} else {
+		lines = append(lines, filterStyle.Render(m.localizer.Get("themes.modal.hint")))
+	}
+	if len(m.themesFiltered) == 0 {
+		lines = append(lines, emptyStyle.Render(m.localizer.Get("themes.modal.empty")))
+	} else {
+		width := 12
+		for _, name := range m.themesFiltered {
+			if lipgloss.Width(name) > width {
+				width = lipgloss.Width(name)
+			}
+		}
+		for index, name := range m.themesFiltered {
+			row := fmt.Sprintf("%-*s", width, name)
+			if index == m.themesIndex {
+				lines = append(lines, selectedStyle.Render(row))
+			} else {
+				lines = append(lines, nameStyle.Render(row))
+			}
+		}
+	}
+
+	modalWidth := 0
+	for _, line := range lines {
+		if width := lipgloss.Width(line); width > modalWidth {
+			modalWidth = width
+		}
+	}
+	padding := lipgloss.NewStyle().Background(bgColor)
+	for index, line := range lines {
+		if fill := modalWidth - lipgloss.Width(line); fill > 0 {
+			lines[index] += padding.Render(strings.Repeat(" ", fill))
+		}
+	}
+	return lipgloss.NewStyle().BorderStyle(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color(m.colors.accent)).Background(bgColor).Padding(0, 1).Render(strings.Join(lines, "\n"))
 }
