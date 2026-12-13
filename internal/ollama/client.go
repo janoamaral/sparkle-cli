@@ -216,7 +216,7 @@ func (c *Client) StreamChatWithModelWithThinkingStats(ctx context.Context, model
 		return StreamStats{}, err
 	}
 	if resolved.mode == "openai" {
-		return resolved.streamOpenAI(ctx, modelName, messages, onChunk)
+		return resolved.streamOpenAI(ctx, modelName, messages, thinking, onChunk)
 	}
 	return resolved.streamOllama(ctx, modelName, messages, thinking, onChunk)
 }

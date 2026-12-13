@@ -216,6 +216,9 @@ func TestOpenAIProviderSupportsChatEmbeddingsAndModels(t *testing.T) {
 			if payload.Model != "gpt-4o-mini" || !payload.Stream {
 				t.Errorf("chat payload = %+v, want model and stream", payload)
 			}
+			if payload.ReasoningEffort != "none" {
+				t.Errorf("chat reasoning_effort = %q, want none", payload.ReasoningEffort)
+			}
 			w.Header().Set("Content-Type", "text/event-stream")
 			_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"hola\"}}]}\n\n"))
 			_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\" mundo\"}}]}\n\n"))
@@ -277,5 +280,37 @@ func TestOpenAIProviderDoesNotPreload(t *testing.T) {
 	}, "strata/gpt-4o-mini")
 	if err := client.PreloadModel(context.Background(), "strata/gpt-4o-mini"); err != nil {
 		t.Fatalf("PreloadModel() error = %v", err)
+	}
+}
+
+func TestOpenAIReasoningModeEnablesReasoningAndPreservesItInOutput(t *testing.T) {
+	const reasoning = "analizando"
+	var request openAIChatRequest
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(`data: {"choices":[{"delta":{"reasoning_content":"analizando"}}]}` + "\n\n"))
+		_, _ = w.Write([]byte(`data: {"choices":[{"delta":{"content":"respuesta"}}]}` + "\n\n"))
+		_, _ = w.Write([]byte("data: [DONE]\n\n"))
+	}))
+	defer server.Close()
+
+	client := NewMultiClient(map[string]ProviderConfig{
+		"strata": {Base: server.URL + "/v1", Mode: "openai"},
+	}, "strata/gpt-4o-mini")
+	var output strings.Builder
+	if err := client.StreamChatWithModelWithThinking(context.Background(), "strata/gpt-4o-mini", nil, true, func(chunk string) error {
+		output.WriteString(chunk)
+		return nil
+	}); err != nil {
+		t.Fatalf("StreamChatWithModelWithThinking() error = %v", err)
+	}
+	if request.ReasoningEffort != "high" {
+		t.Fatalf("reasoning_effort = %q, want high", request.ReasoningEffort)
+	}
+	if got := output.String(); got != "<|channel|>thought\n"+reasoning+"<channel|>respuesta" {
+		t.Fatalf("output = %q, want reasoning markers and answer", got)
 	}
 }

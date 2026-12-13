@@ -12,8 +12,17 @@ import (
 	"strings"
 )
 
-func (c *Client) streamOpenAI(ctx context.Context, model string, messages []ChatMessage, onChunk func(string) error) (StreamStats, error) {
-	body, err := json.Marshal(openAIChatRequest{Model: model, Messages: messages, Stream: true})
+func (c *Client) streamOpenAI(ctx context.Context, model string, messages []ChatMessage, thinking bool, onChunk func(string) error) (StreamStats, error) {
+	reasoningEffort := "none"
+	if thinking {
+		reasoningEffort = "high"
+	}
+	body, err := json.Marshal(openAIChatRequest{
+		Model:           model,
+		Messages:        messages,
+		Stream:          true,
+		ReasoningEffort: reasoningEffort,
+	})
 	if err != nil {
 		return StreamStats{}, fmt.Errorf("encode openai request: %w", err)
 	}
@@ -33,6 +42,7 @@ func (c *Client) streamOpenAI(ctx context.Context, model string, messages []Chat
 
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 4096), 1024*1024)
+	reasoningOpen := false
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" || !strings.HasPrefix(line, "data:") {
@@ -50,7 +60,24 @@ func (c *Client) streamOpenAI(ctx context.Context, model string, messages []Chat
 			return StreamStats{}, errors.New(c.sanitizeMessage(chunk.Error))
 		}
 		for _, choice := range chunk.Choices {
+			if choice.Delta.ReasoningContent != "" {
+				if !reasoningOpen {
+					if err := onChunk("<|channel|>thought\n"); err != nil {
+						return StreamStats{}, err
+					}
+					reasoningOpen = true
+				}
+				if err := onChunk(choice.Delta.ReasoningContent); err != nil {
+					return StreamStats{}, err
+				}
+			}
 			if choice.Delta.Content != "" {
+				if reasoningOpen {
+					if err := onChunk("<channel|>"); err != nil {
+						return StreamStats{}, err
+					}
+					reasoningOpen = false
+				}
 				if err := onChunk(choice.Delta.Content); err != nil {
 					return StreamStats{}, err
 				}
@@ -59,6 +86,11 @@ func (c *Client) streamOpenAI(ctx context.Context, model string, messages []Chat
 	}
 	if err := scanner.Err(); err != nil {
 		return StreamStats{}, fmt.Errorf("read openai stream: %w", err)
+	}
+	if reasoningOpen {
+		if err := onChunk("<channel|>"); err != nil {
+			return StreamStats{}, err
+		}
 	}
 	return StreamStats{}, nil
 }
