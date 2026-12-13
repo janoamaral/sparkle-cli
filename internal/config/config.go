@@ -166,6 +166,7 @@ func Load(explicitPath string) (Config, string, error) {
 		configValueIsSet(v, "llm_resolve_timeout", "SPARKLE_LLM_RESOLVE_TIMEOUT"),
 		configValueIsSet(v, "llm_timeout", "SPARKLE_LLM_TIMEOUT"),
 	)
+	applyProviderDefaults(&cfg)
 	if err := validate(cfg); err != nil {
 		return Config{}, "", err
 	}
@@ -179,6 +180,7 @@ func expandEnvValues(cfg *Config) {
 	}
 
 	cfg.OllamaURL = os.ExpandEnv(cfg.OllamaURL)
+	cfg.APIKey = os.ExpandEnv(cfg.APIKey)
 	cfg.SearchURL = os.ExpandEnv(cfg.SearchURL)
 	cfg.SearchEmbeddingModel = os.ExpandEnv(cfg.SearchEmbeddingModel)
 	cfg.SearchQueryModel = os.ExpandEnv(cfg.SearchQueryModel)
@@ -191,6 +193,16 @@ func expandEnvValues(cfg *Config) {
 	cfg.Editor = os.ExpandEnv(cfg.Editor)
 	cfg.SlashCommandsFile = os.ExpandEnv(cfg.SlashCommandsFile)
 	cfg.SlashCommandsDir = os.ExpandEnv(cfg.SlashCommandsDir)
+	for name, provider := range cfg.Providers {
+		provider.Base = os.ExpandEnv(provider.Base)
+		provider.Mode = os.ExpandEnv(provider.Mode)
+		provider.APIKey = os.ExpandEnv(provider.APIKey)
+		provider.Label = os.ExpandEnv(provider.Label)
+		for index, model := range provider.Models {
+			provider.Models[index] = os.ExpandEnv(model)
+		}
+		cfg.Providers[name] = provider
+	}
 
 	if len(cfg.Commands) == 0 {
 		return
@@ -295,6 +307,40 @@ func applyCommandDefaults(cfg *Config) {
 	if normalizedEditor, err := NormalizeEditor(cfg.Editor); err == nil {
 		cfg.Editor = normalizedEditor
 	}
+}
+
+func applyProviderDefaults(cfg *Config) {
+	if cfg == nil {
+		return
+	}
+	if len(cfg.Providers) == 0 {
+		cfg.Providers = map[string]ProviderConfig{
+			"ollama": {
+				Base:   cfg.OllamaURL,
+				Mode:   "ollama",
+				APIKey: cfg.APIKey,
+				Models: []string{cfg.Model},
+			},
+		}
+		return
+	}
+	for name, provider := range cfg.Providers {
+		if strings.TrimSpace(provider.Mode) == "" {
+			provider.Mode = "ollama"
+		}
+		if strings.TrimSpace(provider.Label) == "" {
+			provider.Label = providerLabel(name)
+		}
+		cfg.Providers[name] = provider
+	}
+}
+
+func providerLabel(name string) string {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return ""
+	}
+	return strings.ToUpper(trimmed[:1]) + trimmed[1:]
 }
 
 func applyTimeoutDefaults(cfg *Config, timeoutSet bool, searchTimeoutSet bool, llmResolveTimeoutSet bool, llmTimeoutSet bool) {
@@ -444,6 +490,9 @@ func validate(cfg Config) error {
 	if err := validateQdrantConfig(cfg); err != nil {
 		return err
 	}
+	if err := validateProviders(cfg); err != nil {
+		return err
+	}
 	if _, err := NormalizeEditor(cfg.Editor); err != nil {
 		return err
 	}
@@ -463,6 +512,43 @@ func validate(cfg Config) error {
 	}
 
 	return nil
+}
+
+func validateProviders(cfg Config) error {
+	for name, provider := range cfg.Providers {
+		if strings.TrimSpace(name) == "" {
+			return errors.New("config: provider name is required")
+		}
+		mode := strings.ToLower(strings.TrimSpace(provider.Mode))
+		if mode != "ollama" && mode != "openai" {
+			return fmt.Errorf("config: provider %q mode must be ollama or openai", name)
+		}
+		if strings.TrimSpace(provider.Base) == "" {
+			return fmt.Errorf("config: provider %q base is required", name)
+		}
+		for _, model := range provider.Models {
+			if strings.TrimSpace(model) == "" {
+				return fmt.Errorf("config: provider %q contains an empty model", name)
+			}
+		}
+	}
+	if provider, model, ok := splitProviderModel(cfg.Model); ok {
+		if _, exists := cfg.Providers[provider]; !exists {
+			return fmt.Errorf("config: model %q references unknown provider %q", cfg.Model, provider)
+		}
+		if strings.TrimSpace(model) == "" {
+			return fmt.Errorf("config: model %q has an empty model name", cfg.Model)
+		}
+	}
+	return nil
+}
+
+func splitProviderModel(value string) (string, string, bool) {
+	parts := strings.SplitN(strings.TrimSpace(value), "/", 2)
+	if len(parts) != 2 {
+		return "", "", false
+	}
+	return strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1]), true
 }
 
 func loadCustomThemes(dirPath string, themes map[string]Theme) error {

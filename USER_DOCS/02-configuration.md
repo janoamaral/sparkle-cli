@@ -17,8 +17,13 @@ sparkle-cli --config /path/to/config.yaml
 ## Minimal example
 
 ```yaml
-ollama_url: http://localhost:11434
-model: gemma4
+model: ollama/gemma4
+providers:
+  ollama:
+    mode: ollama
+    base: http://localhost:11434
+    models:
+      - gemma4
 search_url: https://search.nest.com.ar/search
 search_embedding_model: nomic-embed-text
 search_query_model: gemma3:270m
@@ -57,6 +62,38 @@ Example:
 ```yaml
 qdrant_api_key: ${QDRANT_API_KEY}
 ```
+
+## Providers and model selection
+
+Provider-specific settings live under `providers`. Each provider can define
+its protocol (`mode`), endpoint (`base`), models and credentials:
+
+```yaml
+model: ollama/gemma4
+
+providers:
+  ollama:
+    mode: ollama
+    base: http://localhost:11434
+    models:
+      - gemma4
+  strata:
+    mode: openai
+    base: https://strata.example/v1
+    api_key: ${STRATA_API_KEY}
+    models:
+      - gpt-4o-mini
+```
+
+The `model` value may be qualified as `provider/model`. When selecting a model
+from the models popup, the provider is shown in a secondary gray style next to
+the model name. Ollama models are loaded from `GET <base>/api/tags`; OpenAI
+compatible providers use `GET <base>/models`.
+
+For compatibility, older configurations using `ollama_url`, top-level
+`api_key` and an unqualified `model` continue to work when `providers` is not
+defined. Provider keys are sent as `Authorization: Bearer <api_key>`. Do not
+commit API keys or include them in logs, diagnostics, or error reports.
 
 ## Editor selection
 

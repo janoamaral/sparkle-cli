@@ -2536,6 +2536,24 @@ func TestApplyModelsFilterNarrowsByName(t *testing.T) {
 	}
 }
 
+func TestApplyModelsFilterAndSelectKeepsProvider(t *testing.T) {
+	m := newModel(config.Config{Model: "ollama/gemma4"}, "")
+	m.modelsItems = []models.Model{
+		{Provider: "ollama", ProviderLabel: "Ollama", Name: "gemma4"},
+		{Provider: "strata", ProviderLabel: "Strata", Name: "gpt-4o-mini"},
+	}
+	m.modelsFilter = "strata"
+	m.applyModelsFilter()
+	if len(m.modelsFiltered) != 1 || m.modelsFiltered[0].Name != "gpt-4o-mini" {
+		t.Fatalf("filtered = %+v, want Strata model", m.modelsFiltered)
+	}
+	m.modelsIndex = 0
+	m.selectCurrentModel()
+	if m.chatModel != "strata/gpt-4o-mini" {
+		t.Fatalf("chatModel = %q, want strata/gpt-4o-mini", m.chatModel)
+	}
+}
+
 func TestThemesPopupFiltersSelectsCancelsAndPreservesConversation(t *testing.T) {
 	themes := config.BuiltinThemes()
 	themes["custom"] = config.Theme{
