@@ -3282,11 +3282,6 @@ func (m *model) collectLLMResponseWithStats(ctx context.Context, requestModel st
 	return strings.TrimSpace(builder.String()), timedOut, stats, nil
 }
 
-func (m *model) streamLLMWithAdaptiveTimeout(ctx context.Context, cancel context.CancelFunc, requestModel string, messages []ollama.ChatMessage, thinking bool, onChunk func(string) error) (func() bool, error) {
-	timedOut, _, err := m.streamLLMWithAdaptiveTimeoutWithStats(ctx, cancel, requestModel, messages, thinking, onChunk)
-	return timedOut, err
-}
-
 func (m *model) streamLLMWithAdaptiveTimeoutWithStats(ctx context.Context, cancel context.CancelFunc, requestModel string, messages []ollama.ChatMessage, thinking bool, onChunk func(string) error) (func() bool, ollama.StreamStats, error) {
 	if cancel == nil {
 		var innerCancel context.CancelFunc

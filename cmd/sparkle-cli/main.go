@@ -164,38 +164,38 @@ func printCurrentRunSummary(output *os.File, tracker profiler.Tracker, command s
 	if len(rows) == 0 {
 		return
 	}
-	fmt.Fprintln(output, "\n=== Profiling Summary ===")
-	fmt.Fprintf(output, "run_id: %s\n", tracker.RunID())
-	fmt.Fprintf(output, "command: %s\n", command)
+	_, _ = fmt.Fprintln(output, "\n=== Profiling Summary ===")
+	_, _ = fmt.Fprintf(output, "run_id: %s\n", tracker.RunID())
+	_, _ = fmt.Fprintf(output, "command: %s\n", command)
 	totalDuration := int64(0)
 	for _, row := range rows {
 		totalDuration += row.DurationMS
-		fmt.Fprintf(output, "- %s: %dms", row.StepName, row.DurationMS)
+		_, _ = fmt.Fprintf(output, "- %s: %dms", row.StepName, row.DurationMS)
 		if row.TokensOut > 0 {
-			fmt.Fprintf(output, " | in=%d out=%d tps=%.2f", row.TokensIn, row.TokensOut, row.TPS)
+			_, _ = fmt.Fprintf(output, " | in=%d out=%d tps=%.2f", row.TokensIn, row.TokensOut, row.TPS)
 		}
-		fmt.Fprintln(output)
+		_, _ = fmt.Fprintln(output)
 	}
-	fmt.Fprintf(output, "total: %dms\n", totalDuration)
+	_, _ = fmt.Fprintf(output, "total: %dms\n", totalDuration)
 }
 
 func printComparisonReport(output *os.File, report profiler.ComparisonReport, last int) {
 	if len(report.Steps) == 0 {
-		fmt.Fprintln(output, "No profiling data found.")
+		_, _ = fmt.Fprintln(output, "No profiling data found.")
 		return
 	}
 	sort.Slice(report.Steps, func(i, j int) bool {
 		return report.Steps[i].StepName < report.Steps[j].StepName
 	})
-	fmt.Fprintf(output, "Profiling stats for command=%s\n", report.Command)
-	fmt.Fprintf(output, "Current run: %s\n", report.CurrentRun)
-	fmt.Fprintf(output, "Compared against: last %d runs\n", last)
-	fmt.Fprintln(output, "")
+	_, _ = fmt.Fprintf(output, "Profiling stats for command=%s\n", report.Command)
+	_, _ = fmt.Fprintf(output, "Current run: %s\n", report.CurrentRun)
+	_, _ = fmt.Fprintf(output, "Compared against: last %d runs\n", last)
+	_, _ = fmt.Fprintln(output, "")
 
 	tw := tabwriter.NewWriter(output, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "step\tcurrent_ms\tavg_ms(last)\tcurrent_out\tavg_out(last)\tcurrent_tps\tavg_tps(last)")
+	_, _ = fmt.Fprintln(tw, "step\tcurrent_ms\tavg_ms(last)\tcurrent_out\tavg_out(last)\tcurrent_tps\tavg_tps(last)")
 	for _, step := range report.Steps {
-		fmt.Fprintf(tw, "%s\t%d\t%.1f\t%d\t%.1f\t%.2f\t%.2f\n",
+		_, _ = fmt.Fprintf(tw, "%s\t%d\t%.1f\t%d\t%.1f\t%.2f\t%.2f\n",
 			step.StepName,
 			step.CurrentDuration,
 			step.DurationMS,
