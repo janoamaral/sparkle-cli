@@ -365,7 +365,7 @@ func (t *sqliteTracker) listRecentRuns(command string, limit int) ([]string, err
 	if err != nil {
 		return nil, fmt.Errorf("list recent profiler runs: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	runIDs := make([]string, 0, limit)
 	for rows.Next() {
@@ -394,7 +394,7 @@ func (t *sqliteTracker) loadRunSteps(runID string, command string) ([]LogRecord,
 	if err != nil {
 		return nil, fmt.Errorf("load profiler run steps: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	result := make([]LogRecord, 0, 8)
 	for rows.Next() {
